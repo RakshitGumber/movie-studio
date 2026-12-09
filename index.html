@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="data:," />
+    <title>Pesto Cinema Studio — Dawn Street Ambush</title>
+  </head>
+  <body>
+    <div id="studio-root">
+      <div id="letterbox-stage">
+        <div class="matte-bar matte-top"></div>
+        <div id="canvas-frame">
+          <canvas id="cinema-canvas"></canvas>
+        </div>
+        <div class="matte-bar matte-bottom">
+          <div id="cinema-subtitle" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <div id="transport-bar" class="transport-bar">
+        <button id="btn-play" class="transport-btn" title="Play / Pause">Pause</button>
+        <button id="btn-prev" class="transport-btn" title="Previous Frame">-1f</button>
+        <button id="btn-next" class="transport-btn" title="Next Frame">+1f</button>
+        <input id="frame-scrubber" type="range" min="0" max="239" value="0" step="1" />
+        <div id="timecode-readout" class="readout">00:00:00 | F000 / 239</div>
+        <div id="shot-readout" class="readout shot-label">SHOT 1</div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

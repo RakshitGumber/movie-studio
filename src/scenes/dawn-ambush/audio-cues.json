@@ -1,0 +1,104 @@
+{
+  "sceneId": "dawn-ambush",
+  "title": "Dawn Street Ambush",
+  "fps": 24,
+  "totalFrames": 240,
+  "durationSec": 10.0,
+  "sampleRate": 48000,
+  "channels": 2,
+  "beds": {
+    "subDrone": {
+      "fundamentalHz": 42,
+      "harmonicHz": 84,
+      "swellPeakFrame": 180,
+      "duckAtFrame": 180,
+      "duckDb": -18,
+      "bloomBackFrame": 192
+    },
+    "dawnWind": {
+      "bandpassLowHz": 320,
+      "bandpassHighHz": 920,
+      "keyframes": [
+        { "frame": 0, "strength": 0.42 },
+        { "frame": 71, "strength": 0.45 },
+        { "frame": 72, "strength": 0.04 },
+        { "frame": 76, "strength": 0.04 },
+        { "frame": 82, "strength": 1.35 },
+        { "frame": 104, "strength": 1.15 },
+        { "frame": 124, "strength": 1.85 },
+        { "frame": 152, "strength": 1.25 },
+        { "frame": 180, "strength": 1.45 },
+        { "frame": 200, "strength": 0.45 },
+        { "frame": 239, "strength": 0.35 }
+      ]
+    }
+  },
+  "cues": [
+    {
+      "id": "dialogue-long-time",
+      "frame": 42,
+      "durationFrames": 34,
+      "type": "whispered_vocal",
+      "text": "It's been a long time.",
+      "pan": 0.08,
+      "gain": 0.72
+    },
+    {
+      "id": "grip-metal-clink",
+      "frame": 66,
+      "durationFrames": 10,
+      "type": "armor_grip_clink",
+      "pan": -0.35,
+      "gain": 0.58
+    },
+    {
+      "id": "pressure-drop-suction",
+      "frame": 78,
+      "durationFrames": 22,
+      "type": "suction_sweep",
+      "pan": 0.0,
+      "gain": 0.78
+    },
+    {
+      "id": "armor-turn-scrape",
+      "frame": 104,
+      "durationFrames": 18,
+      "type": "armor_cobble_turn",
+      "pan": -0.25,
+      "gain": 0.82
+    },
+    {
+      "id": "doppler-speed-whoosh",
+      "frame": 110,
+      "durationFrames": 36,
+      "type": "doppler_lr_whoosh",
+      "panStart": -0.92,
+      "panEnd": 0.92,
+      "gain": 0.92
+    },
+    {
+      "id": "neck-jolt-heartbeat",
+      "frame": 155,
+      "durationFrames": 20,
+      "type": "jolt_heartbeat",
+      "pan": 0.0,
+      "gain": 0.85
+    },
+    {
+      "id": "smash-cut-brass-impact",
+      "frame": 180,
+      "durationFrames": 34,
+      "type": "smash_brass_sub",
+      "pan": 0.0,
+      "gain": 0.98
+    },
+    {
+      "id": "left-ear-cloak-settle",
+      "frame": 184,
+      "durationFrames": 24,
+      "type": "cloak_silk_settle",
+      "pan": -0.78,
+      "gain": 0.65
+    }
+  ]
+}

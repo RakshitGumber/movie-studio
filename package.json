@@ -1,0 +1,28 @@
+{
+  "name": "pesto-cinema-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Reusable multi-scene Three.js anime-cinema studio engine (Dawn Street Ambush)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "audit": "node scripts/audit.mjs",
+    "render": "node scripts/render.mjs",
+    "audio": "node scripts/synth-audio.mjs",
+    "mux": "node scripts/mux.mjs",
+    "export": "node scripts/render.mjs && node scripts/synth-audio.mjs && node scripts/mux.mjs"
+  },
+  "dependencies": {
+    "postprocessing": "^6.36.4",
+    "three": "^0.170.0",
+    "three-custom-shader-material": "^6.4.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "playwright": "^1.49.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  }
+}
