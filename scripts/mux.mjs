@@ -41,8 +41,12 @@ function main() {
     'slow',
     '-c:a',
     'aac',
+    '-ar',
+    '48000',
     '-b:a',
     '320k',
+    '-movflags',
+    '+faststart',
     '-shortest',
     outMp4,
   ];

@@ -36,20 +36,21 @@
   "cues": [
     {
       "id": "dialogue-long-time",
-      "frame": 42,
-      "durationFrames": 34,
-      "type": "whispered_vocal",
+      "frame": 40,
+      "timeSec": 1.65,
+      "durationFrames": 38,
+      "type": "spoken_tts_vocal",
       "text": "It's been a long time.",
-      "pan": 0.08,
-      "gain": 0.72
+      "pan": -0.06,
+      "gain": 0.92
     },
     {
       "id": "grip-metal-clink",
-      "frame": 66,
+      "frame": 68,
       "durationFrames": 10,
       "type": "armor_grip_clink",
-      "pan": -0.35,
-      "gain": 0.58
+      "pan": 0.42,
+      "gain": 0.48
     },
     {
       "id": "pressure-drop-suction",

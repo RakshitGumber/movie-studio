@@ -91,18 +91,18 @@ export class WarriorRig {
     });
 
     const armorTrimMat = createPainterlyMaterial({
-      color: '#53515E',
-      litColor: '#FFE8C2',
-      penumbraColor: '#7F7891',
-      shadowColor: '#25293D',
+      color: '#3A3B48',
+      litColor: '#E8CCA6',
+      penumbraColor: '#66627A',
+      shadowColor: '#1E2234',
       rimColor: '#FFE5B2',
       keyLightDir: DAWN_SUN_DIR,
       rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 1.5,
-      rimPower: 2.7,
-      painterlyWeight: 0.5,
-      roughness: 0.26,
-      metalness: 0.86,
+      rimIntensity: 1.45,
+      rimPower: 2.8,
+      painterlyWeight: 0.48,
+      roughness: 0.28,
+      metalness: 0.84,
       side: THREE.DoubleSide,
     });
 
@@ -120,17 +120,17 @@ export class WarriorRig {
     });
 
     const capeMat = createPainterlyMaterial({
-      color: '#25212C',
-      litColor: '#9B827B',
-      penumbraColor: '#4E445A',
-      shadowColor: '#181A2A',
+      color: '#1E1B26',
+      litColor: '#6B5C5E',
+      penumbraColor: '#3B3447',
+      shadowColor: '#151726',
       rimColor: DAWN_PALETTE.rimLightHex,
       keyLightDir: DAWN_SUN_DIR,
       rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 1.25,
-      rimPower: 2.9,
-      painterlyWeight: 0.6,
-      roughness: 0.86,
+      rimIntensity: 1.15,
+      rimPower: 3.1,
+      painterlyWeight: 0.56,
+      roughness: 0.88,
       metalness: 0.04,
       side: THREE.DoubleSide,
     });
@@ -147,18 +147,21 @@ export class WarriorRig {
       rimPower: 2.8,
       roughness: 0.66,
       metalness: 0.14,
+      side: THREE.DoubleSide,
     });
 
     const skinMat = createPainterlyMaterial({
-      color: '#C7A695',
-      litColor: '#FFE5CE',
-      penumbraColor: '#B57F73',
-      shadowColor: '#483D4E',
+      color: '#CCA895',
+      litColor: '#FFE8D2',
+      penumbraColor: '#B88274',
+      shadowColor: '#4A3E50',
       rimColor: DAWN_PALETTE.rimLightHex,
       keyLightDir: DAWN_SUN_DIR,
       rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 0.8,
-      roughness: 0.68,
+      rimIntensity: 1.25,
+      rimPower: 2.5,
+      painterlyWeight: 0.54,
+      roughness: 0.62,
       metalness: 0.02,
     });
 
@@ -328,9 +331,9 @@ export class WarriorRig {
       [0, 0, 0],
       [1.14, 1.0, 0.78]
     );
-    // High beveled gorget collar protecting the neck
-    addMesh(this.torso, track(new THREE.CylinderGeometry(0.135, 0.175, 0.11, 16)), armorMat, [0, 0.55, 0]);
-    addMesh(this.torso, track(new THREE.TorusGeometry(0.138, 0.015, 8, 18)), armorTrimMat, [0, 0.6, 0], [Math.PI / 2, 0, 0]);
+    // High beveled gorget collar protecting the neck (sleek low-profile trim)
+    addMesh(this.torso, track(new THREE.CylinderGeometry(0.128, 0.168, 0.105, 20)), armorMat, [0, 0.55, 0]);
+    addMesh(this.torso, track(new THREE.TorusGeometry(0.13, 0.008, 10, 24)), armorTrimMat, [0, 0.598, 0], [Math.PI / 2, 0, 0]);
 
     // Flush diagonal leather-and-steel sword baldric hugging the front cuirass cleanly
     addMesh(this.torso, track(new THREE.BoxGeometry(0.052, 0.44, 0.024)), leatherMat, [0.0, 0.31, -0.195], [-0.08, 0, -0.52]);
@@ -344,53 +347,115 @@ export class WarriorRig {
     this.head.position.set(0, 0.11, 0);
     this.neck.add(this.head);
 
-    // Strong sculpted lower face / jaw (visible in Shot 4 front two-shot)
-    addMesh(this.head, track(new THREE.SphereGeometry(0.106, 16, 14)), skinMat, [0, 0.075, -0.005], [0, 0, 0], [0.88, 1.12, 0.96]);
-    addMesh(this.head, track(new THREE.BoxGeometry(0.09, 0.07, 0.09)), skinMat, [0, 0.018, -0.032], [0.14, 0, 0]);
-    // Sharp nose ridge
-    addMesh(this.head, track(new THREE.BoxGeometry(0.022, 0.048, 0.036)), skinMat, [0, 0.075, -0.098], [-0.14, 0, 0]);
+    // === SINGLE SEAMLESS VERTEX-SCULPTED ANIME-CINEMA HEAD & SLEEK OPEN-CHEEK WAR-HELM ===
+    // Build one smooth, continuous anatomical head (cranium -> cheekbone -> jawline -> chin -> nose bridge)
+    // phiStart = Math.PI * 0.5 places the UV seam at +Z (hidden inside rear helm), keeping both cheeks 100% seamless!
+    const headGeom = track(new THREE.SphereGeometry(0.112, 36, 28, Math.PI * 0.5));
+    const hPos = headGeom.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < hPos.count; i++) {
+      let x = hPos.getX(i);
+      let y = hPos.getY(i);
+      let z = hPos.getZ(i);
 
-    // Sleek dark-steel battle helm / sallet dome + flared rear neck tail + angled brow visor
+      // Base heroic proportions: slightly narrower width, slightly taller cranium-to-chin ratio
+      x *= 0.87;
+      y *= 1.12;
+      z *= 0.98;
+
+      // Smooth jawline & chin taper below cheekbone level (y < 0.01)
+      if (y < 0.01) {
+        const t = THREE.MathUtils.clamp((0.01 - y) / 0.135, 0, 1);
+        const taper = 1.0 - 0.36 * t * t;
+        x *= taper;
+        // Bring front chin smoothly forward/downward, tuck rear under-skull cleanly toward neck
+        if (z < 0) {
+          z -= 0.016 * Math.sin(t * Math.PI * 0.72) * Math.exp(-(x * x) / 0.0038);
+          y -= 0.012 * t * t * Math.exp(-(x * x) / 0.0035);
+        } else {
+          z *= 1.0 - 0.28 * t;
+        }
+      }
+
+      // Subtle anatomical cheekbone plane catching warm dawn rim-light cleanly
+      const cheekMask =
+        Math.exp(-Math.pow((y - 0.002) / 0.036, 2)) *
+        Math.exp(-Math.pow((Math.abs(x) - 0.068) / 0.028, 2)) *
+        THREE.MathUtils.smoothstep(-z, 0.0, 0.075);
+      x += Math.sign(x) * 0.008 * cheekMask;
+      z -= 0.004 * cheekMask;
+
+      // Subtle eye-socket recess beneath helm brow shadow
+      if (z < -0.05) {
+        const eyeMask =
+          Math.exp(-Math.pow((y - 0.028) / 0.018, 2)) *
+          Math.exp(-Math.pow((Math.abs(x) - 0.036) / 0.018, 2));
+        z += 0.009 * eyeMask;
+      }
+
+      // Clean sculpted nose ridge along midline (-Z)
+      if (z < -0.06) {
+        const noseMask =
+          Math.exp(-Math.pow(x / 0.014, 2)) *
+          Math.exp(-Math.pow((y - 0.006) / 0.026, 2));
+        z -= 0.022 * noseMask;
+      }
+
+      hPos.setXYZ(i, x, y, z);
+    }
+    headGeom.computeVertexNormals();
+    addMesh(this.head, headGeom, skinMat, [0, 0.08, -0.006]);
+
+    // Sleek dark-steel open-cheek war-helm / sallet dome sitting flush over upper brow & cranium
     addMesh(
       this.head,
-      track(new THREE.SphereGeometry(0.126, 20, 16, 0, Math.PI * 2, 0, Math.PI * 0.64)),
+      track(new THREE.SphereGeometry(0.122, 32, 22, 0, Math.PI * 2, 0, Math.PI * 0.54)),
       armorMat,
-      [0, 0.098, 0.008],
+      [0, 0.106, 0.004],
       [0.14, 0, 0],
-      [0.98, 1.08, 1.1]
+      [0.95, 1.06, 1.07]
     );
-    // Flared sallet rear neck-guard covering the back of the skull seamlessly
+    // Flush thin beveled metallic rim hugging the lower edge of the helm dome (zero floating gap)
     addMesh(
       this.head,
-      track(new THREE.CylinderGeometry(0.118, 0.148, 0.13, 18, 1, false, -Math.PI * 0.62, Math.PI * 1.24)),
+      track(new THREE.TorusGeometry(0.119, 0.006, 10, 32)),
+      armorTrimMat,
+      [0, 0.098, 0.002],
+      [Math.PI * 0.5 + 0.14, 0, 0],
+      [0.95, 1.07, 1.0]
+    );
+    // Angled sleek brow visor casting heroic shadow over eyes
+    addMesh(
+      this.head,
+      track(new THREE.CylinderGeometry(0.12, 0.127, 0.032, 24, 1, true, -Math.PI * 0.36, Math.PI * 0.72)),
+      armorTrimMat,
+      [0, 0.108, -0.008],
+      [0.18, Math.PI, 0]
+    );
+    // Swept rear sallet neck-guard tightly covering back of skull while keeping cheek & jawline wide open
+    addMesh(
+      this.head,
+      track(new THREE.CylinderGeometry(0.11, 0.132, 0.115, 24, 1, false, -Math.PI * 0.34, Math.PI * 0.68)),
       armorMat,
-      [0, 0.052, 0.02],
-      [0.24, 0, 0]
+      [0, 0.058, 0.022],
+      [0.2, 0, 0]
     );
     // Subtle raised dorsal helm keel/crest
-    addMesh(this.head, track(new THREE.BoxGeometry(0.022, 0.065, 0.24)), armorTrimMat, [0, 0.218, 0.014], [0.12, 0, 0]);
-    // Angled brow visor casting heroic shadow over eyes
-    addMesh(this.head, track(new THREE.CylinderGeometry(0.128, 0.136, 0.045, 16, 1, true, -Math.PI * 0.45, Math.PI * 0.9)), armorTrimMat, [0, 0.105, -0.005], [0.18, Math.PI, 0]);
-    // Cheek / jaw armor flanges framing face cleanly
-    for (const side of [-1, 1] as const) {
-      addMesh(
-        this.head,
-        track(new THREE.BoxGeometry(0.032, 0.12, 0.11)),
-        armorMat,
-        [side * 0.102, 0.055, -0.015],
-        [0.1, side * 0.22, side * -0.14]
-      );
-    }
+    addMesh(this.head, track(new THREE.BoxGeometry(0.018, 0.052, 0.22)), armorTrimMat, [0, 0.218, 0.012], [0.12, 0, 0]);
 
-    // Swept dark warrior hair flowing out from UNDERNEATH the rear sallet neck-guard (bases tucked cleanly inside!)
-    const hairGeom = track(new THREE.ConeGeometry(0.024, 0.16, 8));
-    hairGeom.translate(0, -0.08, 0); // pivot cleanly at hidden root inside helm!
+    // Continuous swept dark warrior hair cowl hugging the nape beneath rear sallet (zero spiky pegs!)
+    addMesh(
+      this.head,
+      track(new THREE.CylinderGeometry(0.088, 0.102, 0.095, 20, 1, true, -Math.PI * 0.42, Math.PI * 0.84)),
+      hairMat,
+      [0, 0.01, 0.034],
+      [0.18, 0, 0]
+    );
+    const hairGeom = track(new THREE.PlaneGeometry(0.052, 0.115, 2, 4));
+    hairGeom.translate(0, -0.055, 0);
     const hairSpecs: Array<{ pos: [number, number, number]; rot: [number, number, number]; s: [number, number, number] }> = [
-      { pos: [0, 0.04, 0.105], rot: [0.38, 0, 0], s: [1.35, 1.15, 0.7] },
-      { pos: [-0.048, 0.042, 0.096], rot: [0.34, -0.22, -0.12], s: [1.15, 1.1, 0.7] },
-      { pos: [0.048, 0.042, 0.096], rot: [0.34, 0.22, 0.12], s: [1.15, 1.1, 0.7] },
-      { pos: [-0.088, 0.045, 0.068], rot: [0.28, -0.5, -0.22], s: [1.0, 0.95, 0.65] },
-      { pos: [0.088, 0.045, 0.068], rot: [0.28, 0.5, 0.22], s: [1.0, 0.95, 0.65] },
+      { pos: [0, 0.035, 0.105], rot: [0.24, 0, 0], s: [1.3, 1.0, 1] },
+      { pos: [-0.048, 0.038, 0.094], rot: [0.22, -0.34, -0.08], s: [1.1, 0.95, 1] },
+      { pos: [0.048, 0.038, 0.094], rot: [0.22, 0.34, 0.08], s: [1.1, 0.95, 1] },
     ];
     for (const hs of hairSpecs) {
       const lock = addMesh(this.head, hairGeom, hairMat, hs.pos, hs.rot, hs.s);
@@ -398,8 +463,8 @@ export class WarriorRig {
     }
 
     // === CONTINUOUS WIND-ANIMATED DARK WARRIOR HALF-CAPE / MANTLE ===
-    // Draped snugly around gorget collar and flowing smoothly down the warrior's left-back side!
-    addMesh(this.torso, track(new THREE.TorusGeometry(0.185, 0.044, 10, 20)), capeMat, [0, 0.535, 0.01], [Math.PI / 2 + 0.08, 0, 0]);
+    // Draped snugly around gorget collar (slim low-profile mantle collar, never bulky in tight close-up)
+    addMesh(this.torso, track(new THREE.TorusGeometry(0.158, 0.02, 12, 24)), capeMat, [0, 0.538, 0.014], [Math.PI / 2 + 0.08, 0, 0]);
 
     const capeGeom = track(new THREE.PlaneGeometry(0.62, 1.08, 12, 16));
     // Anchor top edge at y = 0, drape downward to y = -1.08 with natural curved wrap around back
@@ -428,23 +493,24 @@ export class WarriorRig {
       pGroup.position.set(side * 0.015, 0.025, 0);
       parent.add(pGroup);
 
-      // Solid rounded armored shoulder dome (full closed scaled sphere cap seated snugly on joint)
+      // Solid rounded armored shoulder dome (smooth high-res cap seated snugly on joint)
       addMesh(
         pGroup,
-        track(new THREE.SphereGeometry(0.142, 16, 12)),
+        track(new THREE.SphereGeometry(0.136, 22, 16)),
         armorMat,
-        [side * 0.01, 0.015, 0],
+        [side * 0.008, 0.012, 0],
         [0, 0, side * -0.18],
-        [1.12, 0.88, 1.05]
+        [1.1, 0.84, 1.02]
       );
 
-      // Raised beveled trim crest curving cleanly over top of pauldron
+      // Flush subtle beveled trim ridge seated directly on the pauldron dome surface (zero gap)
       addMesh(
         pGroup,
-        track(new THREE.TorusGeometry(0.135, 0.016, 8, 18, Math.PI * 0.92)),
+        track(new THREE.TorusGeometry(0.134, 0.007, 8, 22, Math.PI * 0.86)),
         armorTrimMat,
-        [side * 0.01, 0.02, 0],
-        [0, Math.PI * 0.5, side * -0.15]
+        [side * 0.008, 0.012, 0],
+        [0, Math.PI * 0.5, side * -0.18],
+        [1.02, 0.84, 1.0]
       );
 
       // 2 overlapping flush curved lower shoulder lames hugging the upper arm tightly

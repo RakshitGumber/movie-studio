@@ -63,25 +63,24 @@ export class DawnAmbushScene implements StudioScene {
   }
 
   private buildShotSpecs(): CameraShotSpec[] {
-    // SHOT 1 (0..104): 85mm (fov 22) f/2.0 low-angle over-protagonist's-right-shoulder standoff
-    // Clean headroom for warrior's helm, pauldrons, flowing dark cape & diagonal greatsword on left third,
-    // distant white-cloaked antagonist framed on right third under the sunlit arched viaduct.
+    // SHOT 1 (0..104): 85mm-feel (fov 24) f/2.0 tight intimate OTS — protagonist's cheek, jaw, helm side &
+    // upper pauldron flush on the RIGHT border, opening left & center down the dawn street to the antagonist.
     const shot1Pos = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.76, 1.46, 3.12),
-      new THREE.Vector3(0.73, 1.48, 2.84),
-      new THREE.Vector3(0.69, 1.49, 2.58),
-      new THREE.Vector3(0.66, 1.49, 2.36),
+      new THREE.Vector3(0.24, 1.79, 1.04),
+      new THREE.Vector3(0.245, 1.792, 0.99),
+      new THREE.Vector3(0.25, 1.794, 0.95),
+      new THREE.Vector3(0.255, 1.795, 0.91),
     ]);
     const shot1Look = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.42, 1.54, -18.0),
-      new THREE.Vector3(0.46, 1.54, -18.0),
-      new THREE.Vector3(0.50, 1.54, -18.0),
-      new THREE.Vector3(0.54, 1.53, -18.0),
+      new THREE.Vector3(-0.34, 1.56, -16.5),
+      new THREE.Vector3(-0.31, 1.56, -16.5),
+      new THREE.Vector3(-0.27, 1.56, -16.5),
+      new THREE.Vector3(-0.22, 1.56, -16.5),
     ]);
 
     // SHOT 2 (104..152): 35mm (fov 46) f/2.8 180-deg whip-turn behind to rear sunlit corridor (+Z)
     const shot2Pos = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.96, 1.40, -3.15),
+      new THREE.Vector3(-0.96, 1.4, -3.15),
       new THREE.Vector3(-0.82, 1.43, -3.22),
       new THREE.Vector3(-0.68, 1.45, -2.96),
       new THREE.Vector3(-0.58, 1.46, -2.76),
@@ -93,11 +92,11 @@ export class DawnAmbushScene implements StudioScene {
       new THREE.Vector3(-0.35, 1.38, 9.0),
     ]);
 
-    // SHOT 3 (152..180): 50mm (fov 34) f/2.0 violent head-jolt snap back + whip-pan to EMPTY front street
+    // SHOT 3 (152..180): Tight matching cheek-as-right-border OTS jolt back to the EMPTY sunlit front street
     const shot3Pos = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.94, 1.50, 2.68),
-      new THREE.Vector3(0.78, 1.49, 2.40),
-      new THREE.Vector3(0.68, 1.48, 2.18),
+      new THREE.Vector3(0.1, 1.77, 1.18),
+      new THREE.Vector3(0.2, 1.785, 1.04),
+      new THREE.Vector3(0.245, 1.79, 0.96),
     ]);
 
     // SHOT 4 (180..240): 75mm (fov 25) f/1.4 razor-bokeh front two-shot
@@ -117,25 +116,29 @@ export class DawnAmbushScene implements StudioScene {
     return [
       {
         id: 'shot-1',
-        name: 'SHOT 1 — 85mm Standoff',
+        name: 'SHOT 1 — 85mm Tight OTS Standoff',
         startFrame: 0,
         endFrame: 104,
-        fov: 22,
+        fov: 24,
         positionCurve: shot1Pos,
         lookAtCurve: shot1Look,
         easing: 'power2.inOut',
-        handheldAmp: 0.0032,
+        handheldAmp: 0.0028,
         impactSpikes: [
           { frame: 77, decayFrames: 6, pitchAmp: 0.0055, rollAmp: 0.0045, frequency: 2.2 },
         ],
         evaluateFocus: (_easedT, _localT, frame, out) => {
-          const gripPull = smoothstep(52, 66, frame) * (1 - smoothstep(74, 88, frame));
-          const zFocus = THREE.MathUtils.lerp(-18.0, -6.5, gripPull * 0.4);
-          out.set(1.25, 1.4, zFocus);
+          // Tack-sharp on distant white-cloaked antagonist (f0..76), shallow f/2.0 bokeh on near cheek/pauldron;
+          // at f78 sixth-sense beat, snap rack-focus cleanly onto his tensing cheek & pauldron!
+          const rackToHero = smoothstep(77, 88, frame);
+          const xFocus = THREE.MathUtils.lerp(-0.95, 0.62, rackToHero);
+          const yFocus = THREE.MathUtils.lerp(1.42, 1.75, rackToHero);
+          const zFocus = THREE.MathUtils.lerp(-16.5, -0.04, rackToHero);
+          out.set(xFocus, yFocus, zFocus);
           return {
             target: out,
-            bokehScale: 2.1,
-            focusRange: 11.5,
+            bokehScale: THREE.MathUtils.lerp(2.7, 3.1, rackToHero),
+            focusRange: THREE.MathUtils.lerp(8.2, 1.8, rackToHero),
           };
         },
       },
@@ -165,31 +168,33 @@ export class DawnAmbushScene implements StudioScene {
       },
       {
         id: 'shot-3',
-        name: 'SHOT 3 — 50mm Empty Street Jolt',
+        name: 'SHOT 3 — Tight OTS Empty Street Jolt',
         startFrame: 152,
         endFrame: 180,
-        fov: 34,
+        fov: 26,
         positionCurve: shot3Pos,
         easing: 'expo.out',
-        handheldAmp: 0.0045,
+        handheldAmp: 0.004,
         impactSpikes: [
-          { frame: 155, decayFrames: 5, pitchAmp: 0.019, rollAmp: 0.022, yawAmp: 0.015, frequency: 2.6 },
+          { frame: 155, decayFrames: 5, pitchAmp: 0.017, rollAmp: 0.019, yawAmp: 0.014, frequency: 2.6 },
         ],
         evaluateLookAt: (_easedT, _localT, frame, out) => {
           const panProgress = clamp01((frame - 152) / 14);
           const snap = sakugaSnapWithOvershoot(panProgress, 0.21, 0.08, 0.68, 0.12);
-          const xLook = THREE.MathUtils.lerp(4.0, 0.45, snap);
-          out.set(xLook, 1.48, -18.0);
+          const xLook = THREE.MathUtils.lerp(-3.5, -0.32, snap);
+          out.set(xLook, 1.56, -16.5);
           return out;
         },
         evaluateFocus: (_easedT, _localT, frame, out) => {
           const rackT = easeExpoOut(clamp01((frame - 155) / 8));
-          const zFocus = THREE.MathUtils.lerp(0.0, -18.0, rackT);
-          out.set(0.5, 1.4, zFocus);
+          const xFocus = THREE.MathUtils.lerp(0.62, -0.95, rackT);
+          const yFocus = THREE.MathUtils.lerp(1.75, 1.42, rackT);
+          const zFocus = THREE.MathUtils.lerp(-0.04, -16.5, rackT);
+          out.set(xFocus, yFocus, zFocus);
           return {
             target: out,
-            bokehScale: 2.4,
-            focusRange: 9.0,
+            bokehScale: 2.7,
+            focusRange: 8.5,
           };
         },
       },
@@ -325,8 +330,8 @@ export class DawnAmbushScene implements StudioScene {
     const breath = Math.sin((frame / FPS) * 1.8) * 0.015;
 
     if (frame < 104) {
-      // SHOT 1: Heavy armored stance facing -Z, massive beveled greatsword resting diagonally UP-AND-RIGHT
-      // over his right shoulder (never pointing at camera!).
+      // SHOT 1: Tight right-border OTS stance — bladed torso so cheek/jaw/helm & upper pauldron
+      // frame the right border cleanly while his gaze locks straight down the bright street at -Z.
       // Hierarchical grip tighten on f48-76 (shoulder +0f -> elbow +3f -> wrist +6f -> fingers +8f)
       const gShoulder = easePower2InOut(laggedFrameProgress(frame, 48, 66, 0));
       const gElbow = easePower2InOut(laggedFrameProgress(frame, 48, 66, 3));
@@ -338,24 +343,24 @@ export class DawnAmbushScene implements StudioScene {
 
       this.warrior.applyPose(
         {
-          rootPos: new THREE.Vector3(0, 0, 0),
-          rootYaw: 0.14 - coil * 0.1,
-          torsoTwist: -0.05 - coil * 0.14 + rearSense * 0.08,
-          torsoPitch: 0.03 + breath + coil * 0.12,
-          headYaw: -0.04 + rearSense * 0.22 + coil * 0.14,
-          headPitch: -0.02 + coil * 0.04,
-          // Iconic shoulder-rest greatsword stance: forearm up-front, broad blade rising diagonally up & right!
-          rightShoulderPitch: 0.48 + gShoulder * 0.1 - coil * 0.12,
-          rightShoulderRoll: 0.22 + gShoulder * 0.04,
-          rightShoulderYaw: -0.15,
-          rightElbowPitch: 1.38 + gElbow * 0.12 - coil * 0.15,
-          rightWristPitch: -1.32 - gWrist * 0.12,
-          rightWristRoll: -0.34 - gWrist * 0.05,
+          rootPos: new THREE.Vector3(0.72, 0, 0),
+          rootYaw: -0.68 - coil * 0.05,
+          torsoTwist: 0.14 - coil * 0.06 + rearSense * 0.03,
+          torsoPitch: 0.02 + breath + coil * 0.06,
+          headYaw: 0.66 - rearSense * 0.08 - coil * 0.06,
+          headPitch: -0.01 + coil * 0.02,
+          // Greatsword angled cleanly behind right shoulder catching a rim highlight without blocking open street
+          rightShoulderPitch: 0.56 + gShoulder * 0.08 - coil * 0.1,
+          rightShoulderRoll: 0.08 + gShoulder * 0.03,
+          rightShoulderYaw: -0.22,
+          rightElbowPitch: 1.42 + gElbow * 0.1 - coil * 0.12,
+          rightWristPitch: -1.26 - gWrist * 0.1,
+          rightWristRoll: 0.22 - gWrist * 0.04,
           rightGripTightness: 0.35 + gFingers * 0.65,
-          leftShoulderPitch: 0.1 + coil * 0.18,
-          leftShoulderRoll: -0.16 - coil * 0.06,
-          leftElbowPitch: 0.32 + coil * 0.22,
-          stanceCrouch: 0.12 + coil * 0.32,
+          leftShoulderPitch: 0.16 + gShoulder * 0.04 + coil * 0.1,
+          leftShoulderRoll: -0.02 - coil * 0.03,
+          leftElbowPitch: 0.28 + coil * 0.16,
+          stanceCrouch: 0.12 + coil * 0.14,
           windImpulse: rearSense * 1.4,
         },
         frame,
@@ -408,7 +413,7 @@ export class DawnAmbushScene implements StudioScene {
     }
 
     if (frame < 180) {
-      // SHOT 3: Violent head-jolt snap back to -Z (3f anticipation f152-155 + expo.out 6-deg overshoot)
+      // SHOT 3: Violent head-jolt snap back to -Z matching Shot 1's tight cheek-as-right-border OTS!
       const snapT = clamp01((frame - 152) / 13);
       const snapCurve = sakugaSnapWithOvershoot(snapT, 0.22, 0.07, 0.68, 0.11);
       const swordLagT = clamp01((frame - 155 - 5) / 14);
@@ -417,23 +422,23 @@ export class DawnAmbushScene implements StudioScene {
 
       this.warrior.applyPose(
         {
-          rootPos: new THREE.Vector3(0, 0, 0),
-          rootYaw: THREE.MathUtils.lerp(Math.PI, 0.12, snapCurve),
-          torsoTwist: dragDelta * 0.28,
-          torsoPitch: 0.08 + breath,
-          headYaw: (snapCurve - 1.0) * 0.9,
-          headPitch: -0.03,
-          rightShoulderPitch: 0.52,
-          rightShoulderRoll: 0.26,
-          rightShoulderYaw: -0.15 + dragDelta * 0.3,
-          rightElbowPitch: 1.32,
-          rightWristPitch: -1.28,
-          rightWristRoll: -0.36,
+          rootPos: new THREE.Vector3(0.72, 0, 0),
+          rootYaw: THREE.MathUtils.lerp(Math.PI * 0.55, -0.68, snapCurve),
+          torsoTwist: 0.14 + dragDelta * 0.2,
+          torsoPitch: 0.03 + breath,
+          headYaw: THREE.MathUtils.lerp(-0.45, 0.66, snapCurve),
+          headPitch: -0.01,
+          rightShoulderPitch: 0.56,
+          rightShoulderRoll: 0.08,
+          rightShoulderYaw: -0.22 + dragDelta * 0.25,
+          rightElbowPitch: 1.38,
+          rightWristPitch: -1.26,
+          rightWristRoll: 0.22,
           rightGripTightness: 1.0,
           leftShoulderPitch: 0.16,
-          leftShoulderRoll: -0.2,
-          leftElbowPitch: 0.42,
-          stanceCrouch: 0.22,
+          leftShoulderRoll: -0.02,
+          leftElbowPitch: 0.3,
+          stanceCrouch: 0.14,
           windImpulse: 1.1,
         },
         frame,
@@ -486,14 +491,14 @@ export class DawnAmbushScene implements StudioScene {
     ];
 
     if (frame < 104) {
-      // SHOT 1: Distant slim white-cloaked antagonist down the bright street (18m)
+      // SHOT 1: Distant slim white-cloaked antagonist down the bright street (left-of-center rule-of-thirds)
       const chinLift = smoothstep(42, 54, frame) * (1 - smoothstep(74, 86, frame));
       const breathWave = smoothstep(44, 52, frame) * (1 - smoothstep(70, 78, frame));
 
       this.antagonist.applyPose(
         {
-          position: new THREE.Vector3(1.42, 0, -18.0),
-          yaw: -0.08,
+          position: new THREE.Vector3(-0.95, 0, -16.5),
+          yaw: 0.08,
           chinTilt: chinLift * THREE.MathUtils.degToRad(4.5),
           leanForward: 0.02,
           leanSide: 0,
