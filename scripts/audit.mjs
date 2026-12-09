@@ -3,16 +3,13 @@ import path from 'node:path';
 import { launchStudioSession, ROOT_DIR, SCOPE_HEIGHT, SCOPE_WIDTH } from './browser.mjs';
 
 const AUDIT_FRAMES = [
-  { frame: 0, pct: '0%', note: 'Shot 1 — Standoff Open' },
-  { frame: 48, pct: '20%', note: 'Shot 1 — Subtitle & Chin Tilt' },
-  { frame: 96, pct: '40%', note: 'Shot 1 — Wind & Anticipation Coil' },
-  { frame: 144, pct: '60%', note: 'Shot 2 — L->R Apparition & Wake' },
-  { frame: 192, pct: '80%', note: 'Shot 4 — Smash-Cut Cloak Settle' },
-  { frame: 239, pct: '100%', note: 'Shot 4 — Final Tension Hold' },
+  { frame: 0, pct: '0%', note: 'Shot 1 — Dark Tight Right-Cheek OTS Standoff' },
+  { frame: 96, pct: '29%', note: 'Shot 2 — Dup #1 Casting + Dup #2 Super-Speed Trail' },
+  { frame: 156, pct: '46%', note: 'Shot 3 — Warrior Deflecting Cyan Bolts + Molten Sparks' },
+  { frame: 180, pct: '54%', note: 'Shot 3 — Greatsword Cleave Through Dup #1 (Shatter)' },
+  { frame: 240, pct: '71%', note: 'Shot 4 — Dup #2 Onion-Skin Barrage & Warrior Parry' },
+  { frame: 298, pct: '89%', note: 'Shot 5 — Polar-Opposite Climax Clash (Blade vs. Ward)' },
 ];
-
-// Bonus Shot 3 check (saved in .audit/ for director verification, not altering the 2x3 contact sheet)
-const EXTRA_AUDIT_FRAMES = [{ frame: 168, pct: '70%', note: 'Shot 3 — Empty Street Jolt' }];
 
 function formatTimecode(frame, fps = 24) {
   const secs = Math.floor(frame / fps);
@@ -34,8 +31,13 @@ async function main() {
   let maxCalls = 0;
 
   try {
-    // Capture 6 primary audit frames + bonus Shot 3 verification frame
-    for (const item of [...AUDIT_FRAMES, ...EXTRA_AUDIT_FRAMES]) {
+    const studioMeta = await session.page.evaluate(() => ({
+      title: document.title,
+      fps: window.__PESTO_STUDIO__.fps,
+      totalFrames: window.__PESTO_STUDIO__.totalFrames,
+    }));
+
+    for (const item of AUDIT_FRAMES) {
       await session.setFrame(item.frame);
       const metrics = await session.getMetrics();
       maxTriangles = Math.max(maxTriangles, metrics.triangles);
@@ -46,21 +48,19 @@ async function main() {
       await session.page.screenshot({ path: outPath, type: 'png' });
 
       console.log(
-        `[Audit] Frame ${String(item.frame).padStart(3, '0')} (${item.pct}) | ${formatTimecode(item.frame)} | ` +
+        `[Audit] Frame ${String(item.frame).padStart(3, '0')} (${item.pct}) | ${formatTimecode(item.frame, studioMeta.fps)} | ` +
           `${metrics.shotName} | tris=${metrics.triangles} calls=${metrics.calls} -> ${fileName}`
       );
 
-      if (AUDIT_FRAMES.some((a) => a.frame === item.frame)) {
-        const b64 = (await fs.readFile(outPath)).toString('base64');
-        captured.push({
-          ...item,
-          shotName: metrics.shotName,
-          timecode: formatTimecode(item.frame),
-          triangles: metrics.triangles,
-          calls: metrics.calls,
-          dataUrl: `data:image/png;base64,${b64}`,
-        });
-      }
+      const b64 = (await fs.readFile(outPath)).toString('base64');
+      captured.push({
+        ...item,
+        shotName: metrics.shotName,
+        timecode: formatTimecode(item.frame, studioMeta.fps),
+        triangles: metrics.triangles,
+        calls: metrics.calls,
+        dataUrl: `data:image/png;base64,${b64}`,
+      });
     }
 
     // Build labeled 2x3 cinema contact sheet via Playwright canvas/HTML
@@ -95,6 +95,8 @@ async function main() {
       )
       .join('\n');
 
+    const durSec = (studioMeta.totalFrames / studioMeta.fps).toFixed(1);
+
     await sheetPage.setContent(`<!doctype html>
       <html>
         <head>
@@ -103,7 +105,7 @@ async function main() {
             body {
               width: ${sheetW}px;
               height: ${sheetH}px;
-              background: #0d0f17;
+              background: #0a0c14;
               color: #f4eee4;
               font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
               overflow: hidden;
@@ -114,8 +116,8 @@ async function main() {
               display: flex;
               align-items: center;
               justify-content: space-between;
-              border-bottom: 1px solid rgba(255, 227, 179, 0.18);
-              background: #131622;
+              border-bottom: 1px solid rgba(124, 232, 255, 0.22);
+              background: #101420;
             }
             header h1 {
               font-size: 22px;
@@ -127,7 +129,7 @@ async function main() {
             header .sub {
               font-size: 13px;
               font-family: ui-monospace, Consolas, monospace;
-              color: #c8bca9;
+              color: #b4c2d8;
             }
             .grid {
               display: grid;
@@ -136,8 +138,8 @@ async function main() {
               padding: ${pad}px;
             }
             .card {
-              background: #171a26;
-              border: 1px solid rgba(255, 227, 179, 0.22);
+              background: #141826;
+              border: 1px solid rgba(255, 198, 134, 0.24);
               border-radius: 4px;
               overflow: hidden;
             }
@@ -164,7 +166,7 @@ async function main() {
             .badge {
               font-family: ui-monospace, Consolas, monospace;
               font-weight: 700;
-              color: #ffd08a;
+              color: #ffba6b;
             }
             .title {
               color: #f3ece1;
@@ -172,15 +174,15 @@ async function main() {
             }
             .stats {
               font-family: ui-monospace, Consolas, monospace;
-              color: #9ea5bc;
+              color: #93a4be;
               font-size: 11px;
             }
           </style>
         </head>
         <body>
           <header>
-            <h1>Pesto Cinema Studio — Dawn Street Ambush (Director Audit Contact Sheet)</h1>
-            <div class="sub">2.39:1 Scope (1920×803) · 24 fps · 240 frames (10.0s) · Peak ${maxTriangles.toLocaleString()} tris / ${maxCalls} draws</div>
+            <h1>${studioMeta.title} — Director Audit Contact Sheet</h1>
+            <div class="sub">2.39:1 Scope (1920×803) · ${studioMeta.fps} fps · ${studioMeta.totalFrames} frames (${durSec}s) · Peak ${maxTriangles.toLocaleString()} tris / ${maxCalls} draws</div>
           </header>
           <div class="grid">${cardsHtml}</div>
         </body>

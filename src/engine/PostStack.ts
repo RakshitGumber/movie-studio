@@ -16,6 +16,10 @@ export interface PostStackOptions {
   renderer: THREE.WebGLRenderer;
   scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
+  bloomThreshold?: number;
+  bloomIntensity?: number;
+  vignetteDarkness?: number;
+  vignetteOffset?: number;
 }
 
 /**
@@ -32,7 +36,15 @@ export class PostStack {
 
   private readonly focusTarget = new THREE.Vector3(0, 1.5, -18);
 
-  constructor({ renderer, scene, camera }: PostStackOptions) {
+  constructor({
+    renderer,
+    scene,
+    camera,
+    bloomThreshold = 0.85,
+    bloomIntensity = 0.58,
+    vignetteDarkness = 0.52,
+    vignetteOffset = 0.26,
+  }: PostStackOptions) {
     this.composer = new EffectComposer(renderer, {
       frameBufferType: THREE.HalfFloatType,
       multisampling: 4,
@@ -49,9 +61,9 @@ export class PostStack {
     this.dof.target = this.focusTarget;
 
     this.bloom = new BloomEffect({
-      luminanceThreshold: 0.85,
+      luminanceThreshold: bloomThreshold,
       luminanceSmoothing: 0.25,
-      intensity: 0.58,
+      intensity: bloomIntensity,
       mipmapBlur: true,
       radius: 0.72,
     });
@@ -62,8 +74,8 @@ export class PostStack {
 
     this.vignette = new VignetteEffect({
       eskil: false,
-      offset: 0.26,
-      darkness: 0.52,
+      offset: vignetteOffset,
+      darkness: vignetteDarkness,
     });
 
     this.noise = new NoiseEffect({

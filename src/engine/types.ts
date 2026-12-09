@@ -8,6 +8,7 @@ export interface SceneFrameState {
   focusTarget: THREE.Vector3;
   bokehScale: number;
   focusRange?: number;
+  fadeToBlack?: number;
 }
 
 export interface SceneRenderMetrics {

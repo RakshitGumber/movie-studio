@@ -20,13 +20,34 @@ export interface WarriorPose {
   rightWristPitch: number;
   rightWristRoll: number;
   rightGripTightness: number;
-  // Left arm balance
+  // Left arm balance / two-handed support
   leftShoulderPitch: number;
   leftShoulderRoll: number;
+  leftShoulderYaw?: number;
   leftElbowPitch: number;
-  // Stance bend
+  leftWristPitch?: number;
+  leftWristRoll?: number;
+  // Stance bend & dynamic combat stride
   stanceCrouch: number;
+  strideSpread?: number; // 0 = neutral, >0 = heroic forward combat lunge stride!
   windImpulse?: number;
+  // Sakuga impact rim flash
+  flashAmount?: number;
+  flashColor?: THREE.ColorRepresentation;
+}
+
+export interface WarriorRigOptions {
+  keyLightDir?: THREE.Vector3;
+  rimLightDir?: THREE.Vector3;
+  armorBase?: THREE.ColorRepresentation;
+  armorLit?: THREE.ColorRepresentation;
+  armorPenumbra?: THREE.ColorRepresentation;
+  armorShadow?: THREE.ColorRepresentation;
+  armorTrim?: THREE.ColorRepresentation;
+  rimColor?: THREE.ColorRepresentation;
+  capeColor?: THREE.ColorRepresentation;
+  capeShadow?: THREE.ColorRepresentation;
+  rimIntensity?: number;
 }
 
 /**
@@ -67,20 +88,25 @@ export class WarriorRig {
 
   private readonly materials: THREE.Material[] = [];
   private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly painterlyMaterials: Array<THREE.MeshStandardMaterial & { uniforms?: Record<string, { value: unknown }> }> = [];
 
-  constructor() {
+  constructor(opts: WarriorRigOptions = {}) {
     this.root.name = 'WarriorProtagonist';
+    const keyDir = opts.keyLightDir ?? DAWN_SUN_DIR;
+    const rimDir = opts.rimLightDir ?? DAWN_RIM_DIR;
+    const rimCol = opts.rimColor ?? DAWN_PALETTE.rimLightHex;
+    const rimMul = opts.rimIntensity ?? 1.0;
 
     // === ZELVA PAINTERLY MATERIALS ===
     const armorMat = createPainterlyMaterial({
-      color: '#222531',
-      litColor: '#DFC5A6',
-      penumbraColor: '#5E5B75',
-      shadowColor: '#191D2E',
-      rimColor: DAWN_PALETTE.rimLightHex,
-      keyLightDir: DAWN_SUN_DIR,
-      rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 1.4,
+      color: opts.armorBase ?? '#222531',
+      litColor: opts.armorLit ?? '#DFC5A6',
+      penumbraColor: opts.armorPenumbra ?? '#5E5B75',
+      shadowColor: opts.armorShadow ?? '#191D2E',
+      rimColor: rimCol,
+      keyLightDir: keyDir,
+      rimLightDir: rimDir,
+      rimIntensity: 1.4 * rimMul,
       rimPower: 3.0,
       painterlyWeight: 0.56,
       roughness: 0.34,
@@ -91,14 +117,14 @@ export class WarriorRig {
     });
 
     const armorTrimMat = createPainterlyMaterial({
-      color: '#3A3B48',
-      litColor: '#E8CCA6',
-      penumbraColor: '#66627A',
-      shadowColor: '#1E2234',
-      rimColor: '#FFE5B2',
-      keyLightDir: DAWN_SUN_DIR,
-      rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 1.45,
+      color: opts.armorTrim ?? '#3A3B48',
+      litColor: opts.armorLit ?? '#E8CCA6',
+      penumbraColor: opts.armorPenumbra ?? '#66627A',
+      shadowColor: opts.armorShadow ?? '#1E2234',
+      rimColor: rimCol,
+      keyLightDir: keyDir,
+      rimLightDir: rimDir,
+      rimIntensity: 1.45 * rimMul,
       rimPower: 2.8,
       painterlyWeight: 0.48,
       roughness: 0.28,
@@ -107,27 +133,27 @@ export class WarriorRig {
     });
 
     const underSuitMat = createPainterlyMaterial({
-      color: '#262836',
+      color: opts.armorBase ?? '#262836',
       litColor: '#918082',
       penumbraColor: '#44425B',
-      shadowColor: '#1A1D2D',
-      rimColor: DAWN_PALETTE.rimLightHex,
-      keyLightDir: DAWN_SUN_DIR,
-      rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 0.65,
+      shadowColor: opts.armorShadow ?? '#1A1D2D',
+      rimColor: rimCol,
+      keyLightDir: keyDir,
+      rimLightDir: rimDir,
+      rimIntensity: 0.65 * rimMul,
       roughness: 0.82,
       metalness: 0.12,
     });
 
     const capeMat = createPainterlyMaterial({
-      color: '#1E1B26',
+      color: opts.capeColor ?? '#1E1B26',
       litColor: '#6B5C5E',
       penumbraColor: '#3B3447',
-      shadowColor: '#151726',
-      rimColor: DAWN_PALETTE.rimLightHex,
-      keyLightDir: DAWN_SUN_DIR,
-      rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 1.15,
+      shadowColor: opts.capeShadow ?? '#151726',
+      rimColor: rimCol,
+      keyLightDir: keyDir,
+      rimLightDir: rimDir,
+      rimIntensity: 1.15 * rimMul,
       rimPower: 3.1,
       painterlyWeight: 0.56,
       roughness: 0.88,
@@ -139,11 +165,11 @@ export class WarriorRig {
       color: '#191B26',
       litColor: '#70687B',
       penumbraColor: '#37394F',
-      shadowColor: '#151826',
-      rimColor: DAWN_PALETTE.rimLightHex,
-      keyLightDir: DAWN_SUN_DIR,
-      rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 1.25,
+      shadowColor: opts.armorShadow ?? '#151826',
+      rimColor: rimCol,
+      keyLightDir: keyDir,
+      rimLightDir: rimDir,
+      rimIntensity: 1.25 * rimMul,
       rimPower: 2.8,
       roughness: 0.66,
       metalness: 0.14,
@@ -154,11 +180,11 @@ export class WarriorRig {
       color: '#CCA895',
       litColor: '#FFE8D2',
       penumbraColor: '#B88274',
-      shadowColor: '#4A3E50',
-      rimColor: DAWN_PALETTE.rimLightHex,
-      keyLightDir: DAWN_SUN_DIR,
-      rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 1.25,
+      shadowColor: '#3A3244',
+      rimColor: rimCol,
+      keyLightDir: keyDir,
+      rimLightDir: rimDir,
+      rimIntensity: 1.25 * rimMul,
       rimPower: 2.5,
       painterlyWeight: 0.54,
       roughness: 0.62,
@@ -169,11 +195,11 @@ export class WarriorRig {
       color: '#6C7382',
       litColor: '#FFF2DC',
       penumbraColor: '#8B92A8',
-      shadowColor: '#2B3247',
+      shadowColor: '#242A3E',
       rimColor: '#FFF5DA',
-      keyLightDir: DAWN_SUN_DIR,
-      rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 1.6,
+      keyLightDir: keyDir,
+      rimLightDir: rimDir,
+      rimIntensity: 1.65 * rimMul,
       rimPower: 2.4,
       painterlyWeight: 0.44,
       roughness: 0.22,
@@ -184,11 +210,11 @@ export class WarriorRig {
       color: '#D2D7E0',
       litColor: '#FFF9EE',
       penumbraColor: '#C1C9DC',
-      shadowColor: '#525B75',
+      shadowColor: '#48526D',
       rimColor: '#FFF8E4',
-      keyLightDir: DAWN_SUN_DIR,
-      rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 1.75,
+      keyLightDir: keyDir,
+      rimLightDir: rimDir,
+      rimIntensity: 1.8 * rimMul,
       rimPower: 2.1,
       painterlyWeight: 0.38,
       roughness: 0.14,
@@ -201,9 +227,9 @@ export class WarriorRig {
       penumbraColor: '#A37B56',
       shadowColor: '#3A2E2E',
       rimColor: '#FFE8B6',
-      keyLightDir: DAWN_SUN_DIR,
-      rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 1.35,
+      keyLightDir: keyDir,
+      rimLightDir: rimDir,
+      rimIntensity: 1.35 * rimMul,
       roughness: 0.28,
       metalness: 0.85,
     });
@@ -213,10 +239,10 @@ export class WarriorRig {
       litColor: '#B58970',
       penumbraColor: '#694740',
       shadowColor: '#261D26',
-      rimColor: DAWN_PALETTE.rimLightHex,
-      keyLightDir: DAWN_SUN_DIR,
-      rimLightDir: DAWN_RIM_DIR,
-      rimIntensity: 0.72,
+      rimColor: rimCol,
+      keyLightDir: keyDir,
+      rimLightDir: rimDir,
+      rimIntensity: 0.72 * rimMul,
       roughness: 0.76,
       metalness: 0.1,
     });
@@ -232,6 +258,13 @@ export class WarriorRig {
       bladeEdgeMat,
       hiltGoldMat,
       leatherMat
+    );
+    this.painterlyMaterials.push(
+      armorMat as THREE.MeshStandardMaterial & { uniforms?: Record<string, { value: unknown }> },
+      armorTrimMat as THREE.MeshStandardMaterial & { uniforms?: Record<string, { value: unknown }> },
+      capeMat as THREE.MeshStandardMaterial & { uniforms?: Record<string, { value: unknown }> },
+      bladeCoreMat as THREE.MeshStandardMaterial & { uniforms?: Record<string, { value: unknown }> },
+      bladeEdgeMat as THREE.MeshStandardMaterial & { uniforms?: Record<string, { value: unknown }> }
     );
 
     const track = <T extends THREE.BufferGeometry>(g: T): T => {
@@ -676,15 +709,17 @@ export class WarriorRig {
     }
     this.root.rotation.y = pose.rootYaw;
 
-    // Grounded combat stance (feet stay firmly planted at y = 0)
+    // Grounded combat stance (feet stay firmly planted at y = 0, optional heroic forward lunge stride!)
     const crouch = Math.max(0, pose.stanceCrouch);
-    this.pelvis.position.y = 0.98 - crouch * 0.1;
-    this.leftHip.rotation.x = crouch * 0.32;
-    this.leftKnee.rotation.x = -crouch * 0.6;
-    this.rightHip.rotation.x = crouch * 0.26 + 0.04;
-    this.rightKnee.rotation.x = -crouch * 0.52 - 0.04;
-    this.leftHip.rotation.z = -0.06;
-    this.rightHip.rotation.z = 0.06;
+    const stride = pose.strideSpread ?? 0;
+    this.pelvis.position.y = 0.98 - crouch * 0.14 - Math.abs(stride) * 0.12;
+    // Front leg (left) planted forward bent; rear leg (right) driven back bracing weight!
+    this.leftHip.rotation.x = crouch * 0.36 + stride * 0.52;
+    this.leftKnee.rotation.x = -crouch * 0.64 - stride * 0.56;
+    this.rightHip.rotation.x = crouch * 0.24 - stride * 0.44 + 0.04;
+    this.rightKnee.rotation.x = -crouch * 0.48 - stride * 0.14 - 0.04;
+    this.leftHip.rotation.z = -0.08 - stride * 0.06;
+    this.rightHip.rotation.z = 0.08 + stride * 0.06;
 
     // Torso & head
     this.torso.rotation.y = pose.torsoTwist;
@@ -705,8 +740,20 @@ export class WarriorRig {
     }
 
     // Left arm
-    this.leftShoulder.rotation.set(pose.leftShoulderPitch, 0, pose.leftShoulderRoll);
+    this.leftShoulder.rotation.set(pose.leftShoulderPitch, pose.leftShoulderYaw ?? 0, pose.leftShoulderRoll);
     this.leftElbow.rotation.set(pose.leftElbowPitch, 0, 0);
+    this.leftWrist.rotation.set(pose.leftWristPitch ?? 0, 0, pose.leftWristRoll ?? 0);
+
+    // Optional sakuga impact flash rim on armor & blade
+    const flash = pose.flashAmount ?? 0;
+    for (const pm of this.painterlyMaterials) {
+      if (pm.uniforms?.uFlashAmount) {
+        pm.uniforms.uFlashAmount.value = flash;
+      }
+      if (pose.flashColor && pm.uniforms?.uFlashColor) {
+        (pm.uniforms.uFlashColor.value as THREE.Color).set(pose.flashColor);
+      }
+    }
 
     // === DETERMINISTIC SPRING-DAMPED DARK CAPE DEFORMATION ===
     const worldAnchor = new THREE.Vector3();
@@ -759,6 +806,13 @@ export class WarriorRig {
     for (let i = 0; i < this.hairLocks.length; i++) {
       this.hairLocks[i].rotation.z = Math.sin(tSec * 7.8 + i * 1.3) * 0.05 * windMag;
     }
+
+    this.root.updateMatrixWorld(true);
+  }
+
+  public getBladePointWorld(localY: number, out = new THREE.Vector3()): THREE.Vector3 {
+    out.set(0, localY, 0);
+    return this.greatsword.localToWorld(out);
   }
 
   public dispose(): void {

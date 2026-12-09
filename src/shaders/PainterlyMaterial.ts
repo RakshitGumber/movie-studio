@@ -20,6 +20,8 @@ export interface PainterlyMaterialOptions {
   transparent?: boolean;
   opacity?: number;
   map?: THREE.Texture | null;
+  dissolveColor?: THREE.ColorRepresentation;
+  flashColor?: THREE.ColorRepresentation;
 }
 
 const VERTEX_SHADER = /* glsl */ `
@@ -53,6 +55,11 @@ const FRAGMENT_SHADER = /* glsl */ `
   uniform float uPainterlyWeight;
   uniform float uBrushScale;
   uniform float uBrushStrength;
+  uniform float uDissolve;
+  uniform vec3 uDissolveColor;
+  uniform float uCutBandY;
+  uniform float uFlashAmount;
+  uniform vec3 uFlashColor;
 
   varying vec3 vZelvaWorldPos;
   varying vec3 vZelvaWorldNormal;
@@ -104,7 +111,7 @@ const FRAGMENT_SHADER = /* glsl */ `
     ramp = mix(ramp, litCol, litBand);
 
     // Anamorphic Fresnel Rim Separation masked by rimLightDir
-    float fresnel = pow(1.0 - max(dot(N, V), 0.0), uRimPower);
+    float fresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.0001), uRimPower);
     float rimMask = smoothstep(-0.15, 0.65, dot(N, R));
     // Slight grazing upward dawn sky bounce on silhouettes
     float skyRim = smoothstep(0.0, 0.9, N.y * 0.5 + 0.5) * 0.25;
@@ -113,6 +120,28 @@ const FRAGMENT_SHADER = /* glsl */ `
     // Keep real Three.js PBR shadow reception & metallic specular while injecting Zelva painted ramp
     csm_DiffuseColor.rgb = baseAlbedo * mix(1.0, 0.62, uPainterlyWeight);
     csm_Emissive += ramp * uPainterlyWeight + rimContribution;
+
+    // Optional sakuga hitstop rim-flash pulse (strict Fresnel edge glint, never flat washout!)
+    if (uFlashAmount > 0.001) {
+      float flashFresnel = pow(max(1.0 - max(dot(N, V), 0.0), 0.0001), 2.8);
+      csm_Emissive += uFlashColor * uFlashAmount * (0.06 + 1.65 * flashFresnel);
+    }
+
+    // Optional spectral duplicate dissolve with glowing cyan-white edge burn + diagonal cleave seam
+    if (uDissolve > 0.001) {
+      float n1 = zelvaNoise(vZelvaWorldPos * 5.2 + vec3(0.0, uDissolve * 1.4, 0.0));
+      float n2 = zelvaNoise(vZelvaWorldPos * 12.5);
+      float dissolvePattern = n1 * 0.68 + n2 * 0.32;
+      // Bias erosion to radiate outward from the diagonal sword cleave line across the torso
+      float cutDist = abs((vZelvaWorldPos.y - uCutBandY) - (vZelvaWorldPos.x * 0.35));
+      float pattern = clamp(dissolvePattern * 0.56 + clamp(cutDist * 0.52, 0.0, 0.58), 0.0, 1.0);
+      float threshold = uDissolve * 1.18;
+      if (pattern < threshold) {
+        discard;
+      }
+      float edgeBand = 1.0 - smoothstep(threshold, threshold + 0.14, pattern);
+      csm_Emissive += uDissolveColor * edgeBand * 3.2;
+    }
   }
 `;
 
@@ -149,6 +178,11 @@ export function createPainterlyMaterial(opts: PainterlyMaterialOptions): THREE.M
       uPainterlyWeight: { value: opts.painterlyWeight ?? 0.58 },
       uBrushScale: { value: opts.brushScale ?? 3.4 },
       uBrushStrength: { value: opts.brushStrength ?? 0.16 },
+      uDissolve: { value: 0.0 },
+      uDissolveColor: { value: new THREE.Color(opts.dissolveColor ?? '#8CF0FF') },
+      uCutBandY: { value: 1.08 },
+      uFlashAmount: { value: 0.0 },
+      uFlashColor: { value: new THREE.Color(opts.flashColor ?? '#E8FAFF') },
     },
   });
 

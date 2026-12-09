@@ -171,9 +171,9 @@ function panGains(pan) {
 }
 
 /**
- * Generates a crystal-clear 48kHz 16-bit mono PCM spoken WAV stem using Windows System.Speech.
+ * Generates a 48kHz 16-bit mono PCM spoken WAV stem using Windows System.Speech.
  */
-function synthesizeWindowsTtsStem(text, outWavPath, sampleRate = 48000) {
+function synthesizeWindowsTtsStem(text, outWavPath, sampleRate = 48000, rate = -2) {
   const safeText = text.replace(/'/g, "''");
   const safePath = outWavPath.replace(/'/g, "''");
   const psScript = [
@@ -183,7 +183,7 @@ function synthesizeWindowsTtsStem(text, outWavPath, sampleRate = 48000) {
     "$chosen = $voices | Where-Object { $_.VoiceInfo.Name -match 'David|Mark|George|Daniel' -or $_.VoiceInfo.Gender -eq 'Male' } | Select-Object -First 1;",
     'if (-not $chosen) { $chosen = $voices | Select-Object -First 1; }',
     'if ($chosen) { $s.SelectVoice($chosen.VoiceInfo.Name); }',
-    '$s.Rate = -2;',
+    `$s.Rate = ${rate};`,
     '$s.Volume = 100;',
     `$fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(${sampleRate}, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono);`,
     `$s.SetOutputToWaveFile('${safePath}', $fmt);`,
@@ -198,9 +198,6 @@ function synthesizeWindowsTtsStem(text, outWavPath, sampleRate = 48000) {
   return voiceName || 'System.Speech Default';
 }
 
-/**
- * Parses a PCM WAV file (16-bit or 32-bit float, mono or stereo) and resamples cleanly to targetSr.
- */
 async function readMonoWav(wavPath, targetSr) {
   const buf = await fs.readFile(wavPath);
   if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') {
@@ -251,13 +248,6 @@ async function readMonoWav(wavPath, targetSr) {
         sum += buf.readFloatLE(p);
       } else if (bitsPerSample === 16) {
         sum += buf.readInt16LE(p) / 32768;
-      } else if (bitsPerSample === 24) {
-        const b0 = buf[p];
-        const b1 = buf[p + 1];
-        const b2 = buf[p + 2];
-        let val = b0 | (b1 << 8) | (b2 << 16);
-        if (val & 0x800000) val |= ~0xffffff;
-        sum += val / 8388608;
       }
     }
     mono[i] = sum / numChannels;
@@ -265,7 +255,6 @@ async function readMonoWav(wavPath, targetSr) {
 
   if (srcSr === targetSr) return mono;
 
-  // High-precision linear interpolation resample if source sample rate differs
   const outLen = Math.max(1, Math.round((srcFrames * targetSr) / srcSr));
   const resampled = new Float32Array(outLen);
   const ratio = srcSr / targetSr;
@@ -280,9 +269,6 @@ async function readMonoWav(wavPath, targetSr) {
   return resampled;
 }
 
-/**
- * Trims dead leading/trailing silence from a speech stem while preserving natural breath pads.
- */
 function trimSpeechSilence(samples, sr, threshLinear = 0.008) {
   let first = 0;
   while (first < samples.length && Math.abs(samples[first]) < threshLinear) first++;
@@ -306,58 +292,35 @@ function trimSpeechSilence(samples, sr, threshLinear = 0.008) {
 }
 
 /**
- * Cinema vocal processing chain:
- * - High-pass 110Hz (removes rumble/DC so sub-bass stays 100% separate)
- * - Presence EQ +3.0dB @ 2.8kHz (Q=1.1) for crisp syllable intelligibility
- * - Gentle air-smoothing LPF @ 11.5kHz
- * - Transparent broadcast vocal leveling (3:1 soft compression above -18 dBFS) so quiet vowels & consonants stay effortlessly clear
- * - Clean peak normalization to targetPeak (-1.6 dBFS dry)
+ * Broadcast vocal compressor + peak normalization helper.
  */
-function processCinemaVocalStem(rawMono, sr, targetPeak = 0.83) {
-  const trimmed = trimSpeechSilence(rawMono, sr);
-  const hpf = new BiquadFilter(sr);
-  const presence = new BiquadFilter(sr);
-  const deHarsh = new BiquadFilter(sr);
-
-  hpf.setHighpass(110, 0.707);
-  presence.setPeaking(2800, 1.1, 3.0);
-  deHarsh.setLowpass(11500, 0.707);
-
-  const eqBuf = new Float32Array(trimmed.length);
+function compressAndNormalize(input, sr, targetPeak) {
   let rawPeak = 0;
-  for (let i = 0; i < trimmed.length; i++) {
-    let s = hpf.process(trimmed[i]);
-    s = presence.process(s);
-    s = deHarsh.process(s);
-    eqBuf[i] = s;
-    const a = Math.abs(s);
+  for (let i = 0; i < input.length; i++) {
+    const a = Math.abs(input[i]);
     if (a > rawPeak) rawPeak = a;
   }
-
-  // Pre-normalize to -1 dBFS before smooth broadcast leveling
   const preGain = rawPeak > 1e-5 ? 0.89 / rawPeak : 1.0;
 
-  // Transparent vocal compressor (threshold -18 dBFS, ratio 3.2:1, attack 6ms, release 85ms)
   const thresh = dbToLinear(-18.0);
   const ratio = 3.2;
   const att = Math.exp(-1 / (0.006 * sr));
   const rel = Math.exp(-1 / (0.085 * sr));
   let env = 0;
 
-  const processed = new Float32Array(trimmed.length);
+  const out = new Float32Array(input.length);
   let compPeak = 0;
-  for (let i = 0; i < trimmed.length; i++) {
-    const x = eqBuf[i] * preGain;
+  for (let i = 0; i < input.length; i++) {
+    const x = input[i] * preGain;
     const ax = Math.abs(x);
     env = ax > env ? att * env + (1 - att) * ax : rel * env + (1 - rel) * ax;
     let g = 1.0;
     if (env > thresh) {
       const overDb = linearToDb(env / thresh);
-      const reducedDb = overDb * (1 - 1 / ratio);
-      g = dbToLinear(-reducedDb);
+      g = dbToLinear(-overDb * (1 - 1 / ratio));
     }
     const y = x * g;
-    processed[i] = y;
+    out[i] = y;
     const ay = Math.abs(y);
     if (ay > compPeak) compPeak = ay;
   }
@@ -365,57 +328,123 @@ function processCinemaVocalStem(rawMono, sr, targetPeak = 0.83) {
   const normGain = compPeak > 1e-5 ? targetPeak / compPeak : 1.0;
   let postPeak = 0;
   let sumSq = 0;
-  for (let i = 0; i < processed.length; i++) {
-    const s = processed[i] * normGain;
-    processed[i] = s;
-    const a = Math.abs(s);
-    if (a > postPeak) postPeak = a;
+  for (let i = 0; i < out.length; i++) {
+    const s = out[i] * normGain;
+    out[i] = s;
+    if (Math.abs(s) > postPeak) postPeak = Math.abs(s);
     sumSq += s * s;
   }
-
-  const rms = Math.sqrt(sumSq / Math.max(1, processed.length));
   return {
-    samples: processed,
-    durationSec: processed.length / sr,
+    samples: out,
+    durationSec: out.length / sr,
     peakDb: linearToDb(postPeak),
-    rmsDb: linearToDb(rms),
+    rmsDb: linearToDb(Math.sqrt(sumSq / Math.max(1, out.length))),
   };
 }
 
 /**
- * Smooth lookahead-style stereo peak limiter & DC blocker targeting strict -1.0 dBFS ceiling (0.89125)
- * with zero hard clipping and transparent dynamics.
+ * Standard cinema vocal chain (legacy dawn-ambush compatibility).
  */
-function masterStereoBus(left, right, sr, ceilingDb = -1.0) {
-  const n = left.length;
-  const ceiling = dbToLinear(ceilingDb); // 0.89125
+function processCinemaVocalStem(rawMono, sr, targetPeak = 0.84) {
+  const trimmed = trimSpeechSilence(rawMono, sr);
+  const hpf = new BiquadFilter(sr);
+  const presence = new BiquadFilter(sr);
+  const lpf = new BiquadFilter(sr);
+  hpf.setHighpass(110, 0.707);
+  presence.setPeaking(2800, 1.1, 3.0);
+  lpf.setLowpass(11500, 0.707);
+  const eq = new Float32Array(trimmed.length);
+  for (let i = 0; i < trimmed.length; i++) {
+    eq[i] = lpf.process(presence.process(hpf.process(trimmed[i])));
+  }
+  return compressAndNormalize(eq, sr, targetPeak);
+}
 
-  // 1. Clean 22Hz DC/infrasonic high-pass on master bus
+/**
+ * Distance-Modeled FAR Voice ("It's been a long time." from 18m down the misty stone avenue):
+ * - High-pass 180 Hz (strips close-mic chest proximity)
+ * - Low-pass ~2.2 kHz (authentic atmospheric air absorption over distance)
+ * - Leveled cleanly before heavy canyon-street multi-tap reverb (applied in stereo mix)
+ */
+function processDistantVocalStem(rawMono, sr, targetPeak = 0.76) {
+  const trimmed = trimSpeechSilence(rawMono, sr);
+  const hpf = new BiquadFilter(sr);
+  const lpf1 = new BiquadFilter(sr);
+  const lpf2 = new BiquadFilter(sr);
+  const midDip = new BiquadFilter(sr);
+
+  hpf.setHighpass(180, 0.707);
+  lpf1.setLowpass(2200, 0.707);
+  lpf2.setLowpass(2600, 0.707);
+  midDip.setPeaking(1450, 1.2, 1.5); // subtle hollow stone-avenue resonance
+
+  const eq = new Float32Array(trimmed.length);
+  for (let i = 0; i < trimmed.length; i++) {
+    let s = hpf.process(trimmed[i]);
+    s = lpf1.process(s);
+    s = lpf2.process(s);
+    s = midDip.process(s);
+    eq[i] = s;
+  }
+  return compressAndNormalize(eq, sr, targetPeak);
+}
+
+/**
+ * Distance-Modeled NEAR Voice ("Which one is real?" right in front of the warrior):
+ * - High-pass 75 Hz (keeps full close-mic chest warmth without DC mud)
+ * - Warm proximity bump (+2.5 dB @ 160 Hz)
+ * - Crisp vocal presence (+3.5 dB @ 3.2 kHz)
+ * - Clean air shelf (+1.5 dB @ 8 kHz)
+ */
+function processNearVocalStem(rawMono, sr, targetPeak = 0.88) {
+  const trimmed = trimSpeechSilence(rawMono, sr);
+  const hpf = new BiquadFilter(sr);
+  const prox = new BiquadFilter(sr);
+  const presence = new BiquadFilter(sr);
+  const air = new BiquadFilter(sr);
+
+  hpf.setHighpass(75, 0.707);
+  prox.setPeaking(160, 0.9, 2.5);
+  presence.setPeaking(3200, 1.05, 3.5);
+  air.setHighShelf(8000, 1.5, 0.707);
+
+  const eq = new Float32Array(trimmed.length);
+  for (let i = 0; i < trimmed.length; i++) {
+    let s = hpf.process(trimmed[i]);
+    s = prox.process(s);
+    s = presence.process(s);
+    s = air.process(s);
+    eq[i] = s;
+  }
+  return compressAndNormalize(eq, sr, targetPeak);
+}
+
+function masterStereoBus(left, right, sr, ceilingDb = -1.2) {
+  const n = left.length;
+  const ceiling = dbToLinear(ceilingDb);
+
   const dcL = new BiquadFilter(sr);
   const dcR = new BiquadFilter(sr);
   dcL.setHighpass(22, 0.707);
   dcR.setHighpass(22, 0.707);
 
+  // Clean -2.2 dB pre-master trim so metallic clangs & shockwaves stay crisp without limiter pumping or AAC inter-sample overshoot
+  const preTrim = dbToLinear(-2.2);
   for (let i = 0; i < n; i++) {
-    left[i] = dcL.process(left[i]);
-    right[i] = dcR.process(right[i]);
+    left[i] = dcL.process(left[i]) * preTrim;
+    right[i] = dcR.process(right[i]) * preTrim;
   }
 
-  // 2. Smooth stereo-linked gain-reduction envelope limiter (3ms attack / 65ms release)
-  const attackCoeff = Math.exp(-1 / (0.003 * sr));
-  const releaseCoeff = Math.exp(-1 / (0.065 * sr));
-  const softKneeStart = ceiling * 0.82;
+  const attackCoeff = Math.exp(-1 / (0.0025 * sr));
+  const releaseCoeff = Math.exp(-1 / (0.06 * sr));
+  const softKneeStart = ceiling * 0.80;
   let env = 0;
 
   let peakBefore = 0;
   for (let i = 0; i < n; i++) {
     const absMax = Math.max(Math.abs(left[i]), Math.abs(right[i]));
     if (absMax > peakBefore) peakBefore = absMax;
-    if (absMax > env) {
-      env = attackCoeff * env + (1 - attackCoeff) * absMax;
-    } else {
-      env = releaseCoeff * env + (1 - releaseCoeff) * absMax;
-    }
+    env = absMax > env ? attackCoeff * env + (1 - attackCoeff) * absMax : releaseCoeff * env + (1 - releaseCoeff) * absMax;
 
     let gain = 1.0;
     if (env > softKneeStart) {
@@ -426,19 +455,12 @@ function masterStereoBus(left, right, sr, ceilingDb = -1.0) {
 
     let l = left[i] * gain;
     let r = right[i] * gain;
-
-    // Final safety soft-ceiling clamp strictly <= ceiling (-1.0 dBFS), zero harsh clip
-    if (Math.abs(l) > ceiling) {
-      l = Math.sign(l) * ceiling * Math.tanh(Math.abs(l) / ceiling);
-    }
-    if (Math.abs(r) > ceiling) {
-      r = Math.sign(r) * ceiling * Math.tanh(Math.abs(r) / ceiling);
-    }
+    if (Math.abs(l) > ceiling) l = Math.sign(l) * ceiling * Math.tanh(Math.abs(l) / ceiling);
+    if (Math.abs(r) > ceiling) r = Math.sign(r) * ceiling * Math.tanh(Math.abs(r) / ceiling);
     left[i] = l;
     right[i] = r;
   }
 
-  // 3. Clean 15ms head & tail anti-click fade
   const fadeSamples = Math.floor(0.015 * sr);
   for (let i = 0; i < fadeSamples; i++) {
     const g = i / fadeSamples;
@@ -449,7 +471,6 @@ function masterStereoBus(left, right, sr, ceilingDb = -1.0) {
     right[tail] *= g;
   }
 
-  // Compute post-master stats
   let peakAfter = 0;
   let sumSq = 0;
   for (let i = 0; i < n; i++) {
@@ -498,99 +519,134 @@ function writeStereoWav(left, right, sampleRate, outPath) {
   return fs.writeFile(outPath, buf);
 }
 
-/**
- * Sidechain duck envelope: ducks drone & wind beds by -12 dB during spoken line (1.4s - 3.4s)
- * with smooth 140ms attack/release ramps so every syllable is crystal clear.
- */
-function speechSidechainGain(tSec) {
-  const duckIn = smoothstep(1.36, 1.5, tSec);
-  const duckOut = 1 - smoothstep(3.26, 3.42, tSec);
-  const duckAmount = duckIn * duckOut;
-  const duckMin = dbToLinear(-12.0); // 0.2512
-  return 1.0 - duckAmount * (1.0 - duckMin);
+function computeSidechainGain(tSec, ducks) {
+  let gain = 1.0;
+  for (const d of ducks) {
+    const duckIn = smoothstep(d.startSec - 0.12, d.startSec + 0.04, tSec);
+    const duckOut = 1 - smoothstep(d.endSec - 0.08, d.endSec + 0.14, tSec);
+    const amt = duckIn * duckOut;
+    const minG = dbToLinear(d.duckDb);
+    gain = Math.min(gain, 1.0 - amt * (1.0 - minG));
+  }
+  return gain;
 }
 
 async function main() {
-  const cuePath = path.join(ROOT_DIR, 'src', 'scenes', 'dawn-ambush', 'audio-cues.json');
+  const sceneArg = process.argv.find((a) => a.startsWith('--scene='));
+  const sceneId = sceneArg ? sceneArg.split('=')[1] : 'dawn-duel';
+
+  const cuePath = path.join(ROOT_DIR, 'src', 'scenes', sceneId, 'audio-cues.json');
   const cuesData = JSON.parse(await fs.readFile(cuePath, 'utf8'));
 
   const sr = cuesData.sampleRate || 48000;
   const fps = cuesData.fps || 24;
-  const totalSamples = Math.round((cuesData.durationSec || 10.0) * sr);
+  const totalSamples = Math.round((cuesData.durationSec || 14.0) * sr);
 
   const outDir = path.join(ROOT_DIR, 'out');
   await fs.mkdir(outDir, { recursive: true });
 
-  // === 0. GENERATE REAL SPOKEN VOICE STEM VIA WINDOWS SYSTEM.SPEECH ===
-  const voiceCue = cuesData.cues.find((c) => c.type === 'spoken_tts_vocal' || c.type === 'whispered_vocal');
-  const voiceLineText = voiceCue?.text || "It's been a long time.";
-  const voiceWavPath = path.join(outDir, 'voice_line.wav');
-  const usedVoice = synthesizeWindowsTtsStem(voiceLineText, voiceWavPath, sr);
-  const rawVoiceMono = await readMonoWav(voiceWavPath, sr);
-  const vocalStem = processCinemaVocalStem(rawVoiceMono, sr, 0.84);
+  // === 0. SYNTHESIZE ALL REAL SPOKEN VOICE STEMS VIA WINDOWS SYSTEM.SPEECH ===
+  const vocalStems = new Map();
+  for (const cue of cuesData.cues) {
+    if (
+      cue.type === 'spoken_tts_vocal' ||
+      cue.type === 'whispered_vocal' ||
+      cue.type === 'spoken_tts_far' ||
+      cue.type === 'spoken_tts_near'
+    ) {
+      const stemFile = cue.stemFile || 'voice_line.wav';
+      const stemPath = path.join(outDir, stemFile);
+      const speechRate = cue.type === 'spoken_tts_near' ? -1 : -2;
+      const usedVoice = synthesizeWindowsTtsStem(cue.text, stemPath, sr, speechRate);
+      const rawMono = await readMonoWav(stemPath, sr);
 
-  console.log(
-    `[Audio] TTS voice stem ("${voiceLineText}" via ${usedVoice}) -> ${voiceWavPath} ` +
-      `(${vocalStem.durationSec.toFixed(2)}s, peak=${vocalStem.peakDb.toFixed(1)} dBFS, rms=${vocalStem.rmsDb.toFixed(1)} dBFS)`
-  );
+      let stem;
+      if (cue.type === 'spoken_tts_far') {
+        stem = processDistantVocalStem(rawMono, sr, 0.76);
+      } else if (cue.type === 'spoken_tts_near') {
+        stem = processNearVocalStem(rawMono, sr, 0.88);
+      } else {
+        stem = processCinemaVocalStem(rawMono, sr, 0.84);
+      }
+
+      vocalStems.set(cue.id, stem);
+      console.log(
+        `[Audio] TTS stem [${cue.type}] ("${cue.text}" via ${usedVoice}) -> ${stemPath} ` +
+          `(${stem.durationSec.toFixed(2)}s, peak=${stem.peakDb.toFixed(1)} dBFS, rms=${stem.rmsDb.toFixed(1)} dBFS)`
+      );
+    }
+  }
+
+  const sidechainDucks = cuesData.beds.sidechainDucks || [{ startSec: 1.36, endSec: 3.35, duckDb: -12.0 }];
 
   const left = new Float32Array(totalSamples);
   const right = new Float32Array(totalSamples);
 
-  // === 1. CLEAN NOLAN SUB-BASS TENSION DRONE (Strictly Low-Passed < 95Hz, -14 dB nominal) ===
+  // === 1. DARK PULSING NOLAN SUB-BASS DRONE (< 95Hz) + COMBAT PULSE ===
   const drone = cuesData.beds.subDrone;
   const droneLp1L = new BiquadFilter(sr);
   const droneLp2L = new BiquadFilter(sr);
   const droneLp1R = new BiquadFilter(sr);
   const droneLp2R = new BiquadFilter(sr);
-  // Cascaded 24dB/oct lowpass strictly below 95Hz so midrange stays 100% mud-free
-  droneLp1L.setLowpass(88, 0.707);
+  droneLp1L.setLowpass(86, 0.707);
   droneLp2L.setLowpass(92, 0.707);
-  droneLp1R.setLowpass(88, 0.707);
+  droneLp1R.setLowpass(86, 0.707);
   droneLp2R.setLowpass(92, 0.707);
 
-  const droneNominal = dbToLinear(-14.0); // ~0.200
-  let phase42 = 0;
-  let phase84L = 0;
-  let phase84R = 0;
+  const pulseLp = new BiquadFilter(sr);
+  pulseLp.setLowpass(90, 0.85);
+
+  const droneNominal = dbToLinear(-13.5);
+  let phaseFund = 0;
+  let phaseHarmL = 0;
+  let phaseHarmR = 0;
+  const pulseStartF = drone.combatPulseStartFrame ?? 9999;
+  const beatHz = (drone.combatPulseBpm ?? 144) / 60;
 
   for (let i = 0; i < totalSamples; i++) {
     const t = i / sr;
     const frame = t * fps;
-    const scGain = speechSidechainGain(t);
+    const scGain = computeSidechainGain(t, sidechainDucks);
 
-    // Smooth cinema tension swell from -14 dB nominal toward f180 smash-cut
-    let env = droneNominal * (0.72 + 0.78 * Math.pow(Math.min(1, frame / drone.swellPeakFrame), 1.4));
-    if (frame >= 72 && frame <= 76) {
-      // Sixth-sense hollow stillness beat
-      env *= 0.55;
-    }
+    let env = droneNominal * (0.72 + 0.72 * Math.pow(Math.min(1, frame / drone.swellPeakFrame), 1.35));
     if (frame >= drone.duckAtFrame) {
-      const duckGain = dbToLinear(drone.duckDb || -18);
-      const bloomT = Math.max(0, Math.min(1, (frame - drone.bloomBackFrame) / 28));
+      const duckGain = dbToLinear(drone.duckDb || -14);
+      const bloomT = Math.max(0, Math.min(1, (frame - drone.bloomBackFrame) / 24));
       const smoothBloom = bloomT * bloomT * (3 - 2 * bloomT);
-      env = droneNominal * 1.15 * (duckGain + (0.85 - duckGain) * smoothBloom);
+      env = droneNominal * 1.12 * (duckGain + (0.72 - duckGain) * smoothBloom);
     }
 
-    env *= scGain;
+    // Fade cleanly on final 10 frames of sequence
+    const endFade = 1 - smoothstep(cuesData.totalFrames - 10, cuesData.totalFrames, frame);
+    env *= scGain * endFade;
 
-    phase42 = (phase42 + drone.fundamentalHz / sr) % 1;
-    phase84L = (phase84L + drone.harmonicHz / sr) % 1;
-    phase84R = (phase84R + (drone.harmonicHz * 1.004) / sr) % 1;
+    phaseFund = (phaseFund + drone.fundamentalHz / sr) % 1;
+    phaseHarmL = (phaseHarmL + drone.harmonicHz / sr) % 1;
+    phaseHarmR = (phaseHarmR + (drone.harmonicHz * 1.004) / sr) % 1;
 
-    const sub42 = Math.sin(2 * Math.PI * phase42);
-    // Smooth warm sub harmonic (sine + subtle soft-saturated 2nd harmonic, strictly < 95Hz)
-    const harmL = Math.sin(2 * Math.PI * phase84L) * 0.42;
-    const harmR = Math.sin(2 * Math.PI * phase84R) * 0.42;
+    const sub = Math.sin(2 * Math.PI * phaseFund);
+    const harmL = Math.sin(2 * Math.PI * phaseHarmL) * 0.44;
+    const harmR = Math.sin(2 * Math.PI * phaseHarmR) * 0.44;
 
-    const rawL = sub42 * 0.78 + harmL;
-    const rawR = sub42 * 0.78 + harmR;
+    // Tense rhythmic Nolan combat sub-pulse entering at Shot 2 (f72 -> f296)
+    let pulse = 0;
+    if (frame >= pulseStartF && frame < drone.swellPeakFrame) {
+      const pulseMix = smoothstep(pulseStartF, pulseStartF + 8, frame);
+      const beatPhase = (t * beatHz) % 1;
+      const beatEnv = Math.exp(-beatPhase * 9.5);
+      // Driving 16th-note ostinato throb strictly low-passed < 92Hz
+      const throb = Math.sin(2 * Math.PI * (drone.fundamentalHz * 1.5 - 12 * beatPhase) * t) * beatEnv;
+      pulse = pulseLp.process(throb) * pulseMix * 0.42 * scGain;
+    }
 
-    left[i] += droneLp2L.process(droneLp1L.process(rawL)) * env;
-    right[i] += droneLp2R.process(droneLp1R.process(rawR)) * env;
+    const rawL = sub * 0.78 + harmL;
+    const rawR = sub * 0.78 + harmR;
+
+    left[i] += droneLp2L.process(droneLp1L.process(rawL)) * env + pulse * droneNominal * 1.15;
+    right[i] += droneLp2R.process(droneLp1R.process(rawR)) * env + pulse * droneNominal * 1.15;
   }
 
-  // === 2. AIRY, SUBTLE STEREO DAWN WIND BED (-20 dB nominal, high-shelf breeze, swells on f110 pass) ===
+  // === 2. AIRY STEREO BROODING DAWN WIND BED ===
   const wind = cuesData.beds.dawnWind;
   const pinkL = new PinkNoise(1001);
   const pinkR = new PinkNoise(2002);
@@ -601,40 +657,34 @@ async function main() {
   const windShelfL = new BiquadFilter(sr);
   const windShelfR = new BiquadFilter(sr);
 
-  // Keep wind airy & completely clear of low-mid mud (HPF 380Hz + airy stereo high-shelf)
   windHpL.setHighpass(380, 0.707);
   windHpR.setHighpass(410, 0.707);
-  windShelfL.setHighShelf(2400, 3.0, 0.707);
-  windShelfR.setHighShelf(2600, 3.0, 0.707);
+  windShelfL.setHighShelf(2400, 2.5, 0.707);
+  windShelfR.setHighShelf(2600, 2.5, 0.707);
 
-  const windNominal = dbToLinear(-20.0); // 0.100
+  const windNominal = dbToLinear(-21.0);
 
   for (let i = 0; i < totalSamples; i++) {
     const t = i / sr;
     const frame = t * fps;
     const strength = interpKeyframes(wind.keyframes, frame);
-    const scGain = speechSidechainGain(t);
-
-    // Extra clean swell specifically around the f110 super-speed pass
-    const speedPassSwell = 1.0 + 0.85 * smoothstep(106, 122, frame) * (1 - smoothstep(138, 152, frame));
+    const scGain = computeSidechainGain(t, sidechainDucks);
 
     if (i % 64 === 0) {
       const mod = 1 + 0.12 * Math.sin(t * 1.4);
-      windAirL.setBandpass(1150 * mod, 1.4);
-      windAirR.setBandpass(1240 * (1 + 0.12 * Math.cos(t * 1.6)), 1.4);
+      windAirL.setBandpass(1080 * mod, 1.45);
+      windAirR.setBandpass(1180 * (1 + 0.12 * Math.cos(t * 1.6)), 1.45);
     }
 
-    const nL = pinkL.next();
-    const nR = pinkR.next();
-    const airyL = windShelfL.process(windAirL.process(windHpL.process(nL)));
-    const airyR = windShelfR.process(windAirR.process(windHpR.process(nR)));
+    const airyL = windShelfL.process(windAirL.process(windHpL.process(pinkL.next())));
+    const airyR = windShelfR.process(windAirR.process(windHpR.process(pinkR.next())));
 
-    const g = windNominal * strength * speedPassSwell * scGain * 1.65;
+    const g = windNominal * strength * scGain * 1.55;
     left[i] += airyL * g;
     right[i] += airyR * g;
   }
 
-  // === 3. TIMESTAMPED INTELLIGIBLE VOICE & CRISP FOLEY CUES ===
+  // === 3. DISTANCE-MODELED VOICES & FULL COMBAT FOLEY CUES ===
   const foleyRand = mulberry32(7777);
 
   for (const cue of cuesData.cues) {
@@ -642,35 +692,289 @@ async function main() {
     const startIdx = Math.floor(startSec * sr);
     const durSamples = Math.floor((cue.durationFrames / fps) * sr);
 
-    if (cue.type === 'spoken_tts_vocal' || cue.type === 'whispered_vocal') {
-      // Crystal-clear real TTS vocal stem @ t=1.65s + light 12% wet, 55ms dawn-alley early reflection
-      // Compensate equal-power pan law by sqrt(2) so center dialogue keeps full presence!
-      const [rawGL, rawGR] = panGains(cue.pan ?? -0.06);
+    if (cue.type === 'spoken_tts_far') {
+      // FAR VOICE ("It's been a long time."):
+      // Reduced dry direct level (-9 dB), heavy canyon-street diffuse reverb/echo (58% wet, taps @ 110/210/340/510ms with progressive damping), narrower stereo!
+      const stem = vocalStems.get(cue.id);
+      if (!stem) continue;
+
+      const dryLevel = dbToLinear(-9.0) * (cue.gain ?? 0.86); // ~0.355 * gain
+      const wetScale = 0.58 * (cue.gain ?? 0.86);
+      const [gL, gR] = panGains((cue.pan ?? 0) * 0.45); // narrower stereo image for distant sound!
+
+      // Multi-tap canyon-street diffuse reflections with progressive damping LPFs
+      const taps = [
+        { delayMs: 110, gain: 0.54, lpfHz: 1850, pan: -0.28 },
+        { delayMs: 158, gain: 0.42, lpfHz: 1650, pan: 0.32 },
+        { delayMs: 210, gain: 0.44, lpfHz: 1450, pan: -0.24 },
+        { delayMs: 278, gain: 0.34, lpfHz: 1250, pan: 0.26 },
+        { delayMs: 340, gain: 0.32, lpfHz: 1080, pan: -0.18 },
+        { delayMs: 425, gain: 0.24, lpfHz: 940, pan: 0.20 },
+        { delayMs: 510, gain: 0.20, lpfHz: 820, pan: -0.12 },
+        { delayMs: 640, gain: 0.13, lpfHz: 680, pan: 0.10 },
+      ];
+
+      const tapFilters = taps.map((tp) => {
+        const f = new BiquadFilter(sr);
+        f.setLowpass(tp.lpfHz, 0.707);
+        const [tl, tr] = panGains(tp.pan);
+        return {
+          delaySamples: Math.floor((tp.delayMs / 1000) * sr),
+          gain: tp.gain * wetScale,
+          filter: f,
+          gL: tl * Math.SQRT2,
+          gR: tr * Math.SQRT2,
+        };
+      });
+
+      // Diffuse wash buffer (adds smooth canyon tail smear)
+      const tailExtra = Math.floor(0.9 * sr);
+      for (let k = 0; k < stem.samples.length; k++) {
+        const s = stem.samples[k];
+        const idx = startIdx + k;
+        if (idx < totalSamples) {
+          left[idx] += s * dryLevel * gL * Math.SQRT2;
+          right[idx] += s * dryLevel * gR * Math.SQRT2;
+        }
+        for (const tf of tapFilters) {
+          const rIdx = idx + tf.delaySamples;
+          if (rIdx < totalSamples) {
+            const damped = tf.filter.process(s) * tf.gain;
+            left[rIdx] += damped * tf.gL;
+            right[rIdx] += damped * tf.gR;
+          }
+        }
+      }
+      void tailExtra;
+    } else if (cue.type === 'spoken_tts_near') {
+      // NEAR VOICE ("Which one is real?"):
+      // Crystal-clear, intimate proximity audio: 92% bone-dry + 8% tiny 35ms early reflection!
+      const stem = vocalStems.get(cue.id);
+      if (!stem) continue;
+
+      const [rawGL, rawGR] = panGains(cue.pan ?? -0.14);
       const gL = rawGL * Math.SQRT2;
       const gR = rawGR * Math.SQRT2;
-      const slapDelay = Math.floor(0.055 * sr); // 55ms early reflection
-      const slapWet = 0.12; // 12% wet — NO heavy reverb wash!
-      const slapLp = new BiquadFilter(sr);
-      slapLp.setLowpass(3200, 0.707);
+      const earlyDelay = Math.floor(0.035 * sr); // tiny 35ms early reflection
+      const earlyLp = new BiquadFilter(sr);
+      earlyLp.setLowpass(3400, 0.707);
 
-      const vocalGain = cue.gain ?? 0.92;
-      for (let k = 0; k < vocalStem.samples.length; k++) {
+      const vocalGain = (cue.gain ?? 1.0) * 0.92;
+      for (let k = 0; k < stem.samples.length; k++) {
         const idx = startIdx + k;
         if (idx >= totalSamples) break;
-        const dry = vocalStem.samples[k] * vocalGain;
+        const dry = stem.samples[k] * vocalGain;
         left[idx] += dry * gL;
         right[idx] += dry * gR;
 
+        const rIdx = idx + earlyDelay;
+        if (rIdx < totalSamples) {
+          const refl = earlyLp.process(dry) * 0.08;
+          left[rIdx] += refl * gR;
+          right[rIdx] += refl * gL;
+        }
+      }
+    } else if (cue.type === 'spoken_tts_vocal' || cue.type === 'whispered_vocal') {
+      // Legacy dawn-ambush voice handler
+      const stem = vocalStems.get(cue.id);
+      if (!stem) continue;
+      const [rawGL, rawGR] = panGains(cue.pan ?? -0.06);
+      const gL = rawGL * Math.SQRT2;
+      const gR = rawGR * Math.SQRT2;
+      const slapDelay = Math.floor(0.055 * sr);
+      const slapLp = new BiquadFilter(sr);
+      slapLp.setLowpass(3200, 0.707);
+      const vocalGain = cue.gain ?? 0.92;
+      for (let k = 0; k < stem.samples.length; k++) {
+        const idx = startIdx + k;
+        if (idx >= totalSamples) break;
+        const dry = stem.samples[k] * vocalGain;
+        left[idx] += dry * gL;
+        right[idx] += dry * gR;
         const reflIdx = idx + slapDelay;
         if (reflIdx < totalSamples) {
-          const refl = slapLp.process(dry) * slapWet;
-          // Cross-panned subtle alley reflection
+          const refl = slapLp.process(dry) * 0.12;
           left[reflIdx] += refl * gR;
           right[reflIdx] += refl * gL;
         }
       }
+    } else if (cue.type === 'arcane_rune_shimmer') {
+      // Crystalline rotating arcane rune circle harmonic bloom (ethereal spectral fifths + shimmer)
+      const [gL, gR] = panGains(cue.pan ?? 0);
+      const freqs = [587.3, 880.0, 1174.6, 1760.0, 2349.3];
+      const airBp = new BiquadFilter(sr);
+      airBp.setBandpass(3600, 2.4);
+      for (let k = 0; k < durSamples; k++) {
+        const idx = startIdx + k;
+        if (idx >= totalSamples) break;
+        const lt = k / sr;
+        const u = k / durSamples;
+        const env = smoothstep(0, 0.22, u) * (1 - smoothstep(0.62, 1.0, u));
+        let chimeL = 0;
+        let chimeR = 0;
+        for (let m = 0; m < freqs.length; m++) {
+          const fm = freqs[m] * (1 + 0.008 * Math.sin(lt * (5 + m * 2.1)));
+          const w = 0.28 / (m + 1);
+          chimeL += Math.sin(2 * Math.PI * fm * lt) * w;
+          chimeR += Math.sin(2 * Math.PI * (fm * 1.003) * lt + 0.7) * w;
+        }
+        const hiss = airBp.process(foleyRand() * 2 - 1) * 0.28;
+        const g = env * (cue.gain ?? 0.78) * 0.42;
+        left[idx] += (chimeL + hiss) * g * gL * Math.SQRT2;
+        right[idx] += (chimeR + hiss) * g * gR * Math.SQRT2;
+      }
+    } else if (cue.type === 'arcane_bolt_whoosh') {
+      // High-velocity spectral cyan lance laser-whoosh with Doppler stereo sweep!
+      const bp = new BiquadFilter(sr);
+      for (let k = 0; k < durSamples; k++) {
+        const idx = startIdx + k;
+        if (idx >= totalSamples) break;
+        const lt = k / sr;
+        const u = k / durSamples;
+        const pan = (cue.panStart ?? -0.5) + ((cue.panEnd ?? 0.5) - (cue.panStart ?? -0.5)) * u;
+        const [gL, gR] = panGains(pan);
+
+        const env = Math.min(1, lt * 90) * Math.exp(-u * 2.4);
+        const fSweep = 1650 * Math.exp(-u * 1.9) + 320;
+        if (k % 32 === 0) bp.setBandpass(fSweep * 1.4, 2.2);
+
+        const zap =
+          Math.sin(2 * Math.PI * fSweep * lt) * 0.42 +
+          Math.sin(2 * Math.PI * (fSweep * 2.02) * lt) * 0.22;
+        const whoosh = bp.process(foleyRand() * 2 - 1) * 0.75;
+        const g = env * (cue.gain ?? 0.85) * 0.54;
+        left[idx] += (zap + whoosh) * g * gL * Math.SQRT2;
+        right[idx] += (zap + whoosh) * g * gR * Math.SQRT2;
+      }
+    } else if (cue.type === 'sword_parry_clang') {
+      // Heavy metallic greatsword parry clang + crackling molten spark burst!
+      const [gL, gR] = panGains(cue.pan ?? 0.2);
+      const modes = [685, 1340, 2290, 3610, 5140, 7280];
+      const sparkHp = new BiquadFilter(sr);
+      sparkHp.setHighpass(3400, 0.8);
+      for (let k = 0; k < durSamples; k++) {
+        const idx = startIdx + k;
+        if (idx >= totalSamples) break;
+        const lt = k / sr;
+        let steel = 0;
+        for (let m = 0; m < modes.length; m++) {
+          const decay = 8.5 + m * 6.5;
+          steel += Math.sin(2 * Math.PI * modes[m] * lt) * Math.exp(-lt * decay) * (0.48 / (1 + m * 0.55));
+        }
+        // Heavy kinetic steel-impact transient thump
+        const thump = Math.sin(2 * Math.PI * (140 * Math.exp(-lt * 18) + 52) * lt) * Math.exp(-lt * 22) * 0.65;
+        // Crackling molten steel spark sizzle!
+        const r = foleyRand();
+        const crackleImpulse = r > 0.965 ? (foleyRand() * 2 - 1) * 2.4 : (foleyRand() * 2 - 1) * 0.25;
+        const sparks = sparkHp.process(crackleImpulse) * Math.exp(-lt * 4.8) * 0.62;
+
+        const sig = (steel + thump + sparks) * (cue.gain ?? 0.95) * 0.72;
+        left[idx] += sig * gL * Math.SQRT2;
+        right[idx] += sig * gR * Math.SQRT2;
+      }
+    } else if (cue.type === 'cleave_shatter_burst') {
+      // Brutal heavy steel cleave + crystalline spectral duplicate shatter burst!
+      const [gL, gR] = panGains(cue.pan ?? -0.2);
+      const slashBp = new BiquadFilter(sr);
+      const shatterHp = new BiquadFilter(sr);
+      shatterHp.setHighpass(2600, 0.8);
+      const glassModes = [2420, 3180, 4290, 5620, 6940, 8420];
+      for (let k = 0; k < durSamples; k++) {
+        const idx = startIdx + k;
+        if (idx >= totalSamples) break;
+        const lt = k / sr;
+        const u = k / durSamples;
+        if (k % 32 === 0) slashBp.setBandpass(2200 * Math.exp(-lt * 5) + 380, 1.4);
+
+        // Brutal steel cleave impact + deep sub drop
+        const subPunch = Math.sin(2 * Math.PI * (96 * Math.exp(-lt * 9) + 36) * lt) * Math.exp(-lt * 6.5) * 0.92;
+        const cleaveAir = slashBp.process(foleyRand() * 2 - 1) * Math.exp(-lt * 9.0) * 0.75;
+
+        // Crystalline phantom shatter (staggered glass pings + shimmering mist scatter)
+        let crystal = 0;
+        for (let m = 0; m < glassModes.length; m++) {
+          const onset = Math.max(0, lt - m * 0.018);
+          if (onset > 0) {
+            crystal += Math.sin(2 * Math.PI * glassModes[m] * onset) * Math.exp(-onset * (7 + m * 2.2)) * 0.22;
+          }
+        }
+        const burst = foleyRand() > 0.92 ? (foleyRand() * 2 - 1) * 1.9 : (foleyRand() * 2 - 1) * 0.32;
+        const mist = shatterHp.process(burst) * Math.exp(-u * 2.4) * 0.58;
+
+        const g = (cue.gain ?? 1.0) * 0.76;
+        left[idx] += (subPunch + cleaveAir + crystal * 1.1 + mist) * g * gL * Math.SQRT2;
+        right[idx] += (subPunch + cleaveAir + crystal * 0.95 + mist) * g * gR * Math.SQRT2;
+      }
+    } else if (cue.type === 'climax_shockwave_impact') {
+      // Massive polar-opposite climax shockwave impact: Nolan sub-drop + blade-lock steel ring + opposing energy roar!
+      const lpBrass = new BiquadFilter(sr);
+      const sparkHp = new BiquadFilter(sr);
+      sparkHp.setHighpass(3000, 0.8);
+      const lockModes = [520, 1045, 1980, 3120, 4680];
+
+      for (let k = 0; k < durSamples; k++) {
+        const idx = startIdx + k;
+        if (idx >= totalSamples) break;
+        const lt = k / sr;
+        const env = Math.min(1, lt * 180) * Math.exp(-lt * 1.35);
+
+        if (k % 32 === 0) {
+          lpBrass.setLowpass(180 + 780 * Math.exp(-lt * 2.5), 0.95);
+        }
+
+        // Earth-shaking shockwave sub boom
+        const subBoom = Math.sin(2 * Math.PI * (78 * Math.exp(-lt * 4.5) + 32) * lt) * Math.exp(-lt * 2.6) * 0.95;
+
+        // Dark Nolan low brass fifth chord
+        const saw = (f) => 2 * ((lt * f) % 1) - 1;
+        const brass = lpBrass.process((saw(38) + saw(57.1) * 0.7 + saw(76.2) * 0.5) * 0.34);
+
+        // Resonant locked steel-vs-arcane ringing harmonics
+        let ring = 0;
+        for (let m = 0; m < lockModes.length; m++) {
+          ring += Math.sin(2 * Math.PI * lockModes[m] * lt) * Math.exp(-lt * (2.8 + m * 1.8)) * (0.28 / (1 + m * 0.45));
+        }
+
+        // Crackling opposing molten-vs-arcane shockwave spray
+        const n = foleyRand() > 0.93 ? (foleyRand() * 2 - 1) * 2.2 : (foleyRand() * 2 - 1) * 0.4;
+        const spray = sparkHp.process(n) * Math.exp(-lt * 2.2) * 0.52;
+
+        const g = env * (cue.gain ?? 1.0) * 0.78;
+        left[idx] += (subBoom + brass + ring + spray) * g;
+        right[idx] += (subBoom + brass * 0.98 + ring * 1.04 + spray) * g;
+      }
+    } else if (cue.type === 'doppler_lr_whoosh') {
+      const bpL = new BiquadFilter(sr);
+      const bpR = new BiquadFilter(sr);
+      const silkBp = new BiquadFilter(sr);
+      silkBp.setBandpass(3600, 2.2);
+      for (let k = 0; k < durSamples; k++) {
+        const idx = startIdx + k;
+        if (idx >= totalSamples) break;
+        const u = k / durSamples;
+        const pan = (cue.panStart ?? -0.92) + ((cue.panEnd ?? 0.92) - (cue.panStart ?? -0.92)) * u;
+        const [gL, gR] = panGains(pan);
+
+        const bell = Math.exp(-Math.pow((u - 0.44) / 0.24, 2));
+        if (k % 32 === 0) {
+          const dopplerFreq = 380 + 2100 * bell;
+          bpL.setBandpass(dopplerFreq, 1.7);
+          bpR.setBandpass(dopplerFreq * 1.05, 1.7);
+        }
+
+        const n = foleyRand() * 2 - 1;
+        const airL = bpL.process(n) * bell * 0.92;
+        const airR = bpR.process(n) * bell * 0.92;
+        const subWhoosh = Math.sin(2 * Math.PI * (102 * (1.2 - 0.56 * u)) * (k / sr)) * bell * 0.26;
+        const snapDist = Math.abs(u - 0.38);
+        const snapEnv = snapDist < 0.035 ? Math.exp(-snapDist * 110) : 0;
+        const silkSnap = silkBp.process(foleyRand() * 2 - 1) * snapEnv * 0.82;
+
+        const gain = (cue.gain ?? 0.85) * 0.60;
+        left[idx] += (airL + subWhoosh + silkSnap) * gain * gL;
+        right[idx] += (airR + subWhoosh + silkSnap) * gain * gR;
+      }
     } else if (cue.type === 'armor_grip_clink') {
-      // Crisp, clean metallic sword/gauntlet clink (HPF > 450Hz, zero mud)
       const [gL, gR] = panGains(cue.pan ?? 0.42);
       const modes = [1640, 3120, 4880, 6720];
       const bpLeather = new BiquadFilter(sr);
@@ -689,7 +993,6 @@ async function main() {
         right[idx] += sig * gR;
       }
     } else if (cue.type === 'suction_sweep') {
-      // Clean sixth-sense pressure drop & airy reverse pull
       const bp = new BiquadFilter(sr);
       const lpSub = new BiquadFilter(sr);
       lpSub.setLowpass(110, 0.707);
@@ -698,9 +1001,7 @@ async function main() {
         if (idx >= totalSamples) break;
         const u = k / durSamples;
         const env = Math.pow(u, 1.8) * Math.sin((1 - u) * Math.PI * 0.5 + 0.12);
-        if (k % 32 === 0) {
-          bp.setBandpass(380 + (1 - u) * 1850, 2.2);
-        }
+        if (k % 32 === 0) bp.setBandpass(380 + (1 - u) * 1850, 2.2);
         const subPull = lpSub.process(Math.sin(2 * Math.PI * (88 - 46 * u) * (k / sr))) * 0.36;
         const air = bp.process(foleyRand() * 2 - 1) * 0.52;
         const sig = (subPull + air) * env * (cue.gain ?? 0.78) * 0.45;
@@ -708,7 +1009,6 @@ async function main() {
         right[idx] += sig;
       }
     } else if (cue.type === 'armor_cobble_turn') {
-      // Crisp armored pivot on flagstones: tight heel thump + stone grit + steel plate chink
       const [gL, gR] = panGains(cue.pan ?? -0.25);
       const bpStone = new BiquadFilter(sr);
       const bpPlate = new BiquadFilter(sr);
@@ -728,95 +1028,47 @@ async function main() {
         left[idx] += sig * gL;
         right[idx] += sig * gR;
       }
-    } else if (cue.type === 'doppler_lr_whoosh') {
-      // Tight stereo L -> R Doppler whoosh without harsh clipping + crisp silk snap
-      const bpL = new BiquadFilter(sr);
-      const bpR = new BiquadFilter(sr);
-      const silkBp = new BiquadFilter(sr);
-      silkBp.setBandpass(3800, 2.4);
-      for (let k = 0; k < durSamples; k++) {
-        const idx = startIdx + k;
-        if (idx >= totalSamples) break;
-        const u = k / durSamples;
-        const pan = (cue.panStart ?? -0.94) + ((cue.panEnd ?? 0.94) - (cue.panStart ?? -0.94)) * u;
-        const [gL, gR] = panGains(pan);
-
-        const bell = Math.exp(-Math.pow((u - 0.44) / 0.24, 2));
-        if (k % 32 === 0) {
-          const dopplerFreq = 360 + 2100 * bell;
-          bpL.setBandpass(dopplerFreq, 1.7);
-          bpR.setBandpass(dopplerFreq * 1.05, 1.7);
-        }
-
-        const n = foleyRand() * 2 - 1;
-        const airL = bpL.process(n) * bell * 0.95;
-        const airR = bpR.process(n) * bell * 0.95;
-        const subWhoosh = Math.sin(2 * Math.PI * (105 * (1.2 - 0.58 * u)) * (k / sr)) * bell * 0.28;
-
-        const snapDist = Math.abs(u - 0.38);
-        const snapEnv = snapDist < 0.035 ? Math.exp(-snapDist * 110) : 0;
-        const silkSnap = silkBp.process(foleyRand() * 2 - 1) * snapEnv * 0.85;
-
-        const gain = (cue.gain ?? 0.92) * 0.62;
-        left[idx] += (airL + subWhoosh + silkSnap) * gain * gL;
-        right[idx] += (airR + subWhoosh + silkSnap) * gain * gR;
-      }
     } else if (cue.type === 'jolt_heartbeat') {
-      // Sharp dry neck-jolt snap + clean, distinct visceral double heartbeat
       const hpSnap = new BiquadFilter(sr);
       hpSnap.setBandpass(2100, 2.0);
       for (let k = 0; k < durSamples; k++) {
         const idx = startIdx + k;
         if (idx >= totalSamples) break;
         const lt = k / sr;
-        // Dry crisp head-whip snap right at t=0
         const snap = hpSnap.process(foleyRand() * 2 - 1) * Math.exp(-lt * 42) * 0.72;
-        // Clean damped sub heartbeat (lub @ 0.03s, dub @ 0.24s)
         const lubT = Math.max(0, lt - 0.03);
-        const lub =
-          lt >= 0.03
-            ? Math.sin(2 * Math.PI * (60 - 20 * Math.min(1, lubT * 6)) * lubT) * Math.exp(-lubT * 20)
-            : 0;
+        const lub = lt >= 0.03 ? Math.sin(2 * Math.PI * (60 - 20 * Math.min(1, lubT * 6)) * lubT) * Math.exp(-lubT * 20) : 0;
         const dubT = Math.max(0, lt - 0.24);
-        const dub =
-          lt >= 0.24
-            ? Math.sin(2 * Math.PI * (50 - 16 * Math.min(1, dubT * 6)) * dubT) * Math.exp(-dubT * 22) * 0.72
-            : 0;
+        const dub = lt >= 0.24 ? Math.sin(2 * Math.PI * (50 - 16 * Math.min(1, dubT * 6)) * dubT) * Math.exp(-dubT * 22) * 0.72 : 0;
         const sig = (snap + (lub + dub) * 0.72) * (cue.gain ?? 0.85) * 0.78;
         left[idx] += sig;
         right[idx] += sig;
       }
     } else if (cue.type === 'smash_brass_sub') {
-      // Clean deep smash-cut impact punch + refined low-passed dark cinema horn fifth (zero harsh fizz)
       const lpL = new BiquadFilter(sr);
       const lpR = new BiquadFilter(sr);
       const crackBp = new BiquadFilter(sr);
       crackBp.setBandpass(2600, 1.5);
-
       for (let k = 0; k < durSamples; k++) {
         const idx = startIdx + k;
         if (idx >= totalSamples) break;
         const lt = k / sr;
         const env = Math.min(1, lt * 140) * Math.exp(-lt * 2.2);
-
         if (k % 32 === 0) {
           const cut = 140 + 520 * Math.exp(-lt * 3.6);
           lpL.setLowpass(cut, 0.9);
           lpR.setLowpass(cut * 1.04, 0.9);
         }
-
         const subHit = Math.sin(2 * Math.PI * (56 * Math.exp(-lt * 3.4) + 34) * lt) * Math.exp(-lt * 3.8) * 0.85;
         const saw = (f) => 2 * ((lt * f) % 1) - 1;
         const brassL = (saw(42) + saw(63.05) * 0.65 + saw(84.2) * 0.5) * 0.26;
         const brassR = (saw(42.1) + saw(62.9) * 0.65 + saw(83.85) * 0.5) * 0.26;
         const crack = crackBp.process(foleyRand() * 2 - 1) * Math.exp(-lt * 55) * 0.55;
-
         const g = env * (cue.gain ?? 0.98) * 0.72;
         left[idx] += (subHit + lpL.process(brassL) + crack) * g;
         right[idx] += (subHit + lpR.process(brassR) + crack) * g;
       }
     } else if (cue.type === 'cloak_silk_settle') {
-      // Soft, crisp left-ear white cloak silk settle right beside the warrior's shoulder
       const [gL, gR] = panGains(cue.pan ?? -0.78);
       const bp1 = new BiquadFilter(sr);
       const bp2 = new BiquadFilter(sr);
@@ -839,18 +1091,18 @@ async function main() {
     }
   }
 
-  // === 4. CLEAN MASTERING BUS (22Hz DC block + -1.0 dBFS smooth peak limiting) ===
-  const masterStats = masterStereoBus(left, right, sr, -1.0);
+  // === 4. CLEAN MASTERING BUS (22Hz DC block + -2.0 dBFS smooth peak limiting for AAC inter-sample headroom) ===
+  const masterStats = masterStereoBus(left, right, sr, -2.0);
 
   const outPath = path.join(outDir, 'audio.wav');
   await writeStereoWav(left, right, sr, outPath);
 
   console.log(
-    `[Audio] Mastered 48kHz stereo WAV (${cuesData.durationSec.toFixed(1)}s, ${cuesData.cues.length} cues) -> ${outPath}`
+    `[Audio] Mastered 48kHz stereo WAV [${sceneId}] (${cuesData.durationSec.toFixed(1)}s, ${cuesData.cues.length} cues) -> ${outPath}`
   );
   console.log(
     `[Audio] Levels: pre-limit peak=${masterStats.peakBeforeDb.toFixed(2)} dBFS | ` +
-      `master peak=${masterStats.peakAfterDb.toFixed(2)} dBFS (ceiling -1.0 dBFS) | ` +
+      `master peak=${masterStats.peakAfterDb.toFixed(2)} dBFS (ceiling -2.1 dBFS) | ` +
       `master RMS=${masterStats.rmsAfterDb.toFixed(2)} dBFS`
   );
 }

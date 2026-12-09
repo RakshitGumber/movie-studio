@@ -1,0 +1,211 @@
+{
+  "sceneId": "dawn-duel",
+  "title": "Dawn Street Duel",
+  "fps": 24,
+  "totalFrames": 336,
+  "durationSec": 14.0,
+  "sampleRate": 48000,
+  "channels": 2,
+  "beds": {
+    "subDrone": {
+      "fundamentalHz": 38,
+      "harmonicHz": 76,
+      "swellPeakFrame": 296,
+      "duckAtFrame": 296,
+      "duckDb": -14,
+      "bloomBackFrame": 304,
+      "combatPulseStartFrame": 72,
+      "combatPulseBpm": 144
+    },
+    "dawnWind": {
+      "bandpassLowHz": 340,
+      "bandpassHighHz": 980,
+      "keyframes": [
+        { "frame": 0, "strength": 0.45 },
+        { "frame": 50, "strength": 0.65 },
+        { "frame": 72, "strength": 1.15 },
+        { "frame": 96, "strength": 1.45 },
+        { "frame": 144, "strength": 1.35 },
+        { "frame": 178, "strength": 1.75 },
+        { "frame": 204, "strength": 1.55 },
+        { "frame": 240, "strength": 1.85 },
+        { "frame": 276, "strength": 1.65 },
+        { "frame": 296, "strength": 2.1 },
+        { "frame": 330, "strength": 0.55 },
+        { "frame": 335, "strength": 0.1 }
+      ]
+    },
+    "sidechainDucks": [
+      { "startSec": 0.48, "endSec": 2.55, "duckDb": -7.5 },
+      { "startSec": 3.30, "endSec": 4.88, "duckDb": -11.0 }
+    ]
+  },
+  "cues": [
+    {
+      "id": "voice-far-long-time",
+      "frame": 14,
+      "timeSec": 0.58,
+      "durationFrames": 50,
+      "type": "spoken_tts_far",
+      "stemFile": "voice_far.wav",
+      "text": "It's been a long time.",
+      "pan": -0.04,
+      "gain": 0.86
+    },
+    {
+      "id": "rune-split-shimmer",
+      "frame": 52,
+      "durationFrames": 22,
+      "type": "arcane_rune_shimmer",
+      "pan": -0.1,
+      "gain": 0.72
+    },
+    {
+      "id": "doppler-split-peel",
+      "frame": 60,
+      "durationFrames": 18,
+      "type": "doppler_lr_whoosh",
+      "panStart": -0.05,
+      "panEnd": -0.88,
+      "gain": 0.78
+    },
+    {
+      "id": "rune-dup1-cast",
+      "frame": 80,
+      "durationFrames": 28,
+      "type": "arcane_rune_shimmer",
+      "pan": -0.45,
+      "gain": 0.78
+    },
+    {
+      "id": "voice-near-which-real",
+      "frame": 82,
+      "timeSec": 3.42,
+      "durationFrames": 36,
+      "type": "spoken_tts_near",
+      "stemFile": "voice_near.wav",
+      "text": "Which one is real?",
+      "pan": -0.16,
+      "gain": 1.0
+    },
+    {
+      "id": "doppler-runner-approach",
+      "frame": 96,
+      "durationFrames": 34,
+      "type": "doppler_lr_whoosh",
+      "panStart": 0.62,
+      "panEnd": -0.58,
+      "gain": 0.75
+    },
+    {
+      "id": "bolt-1-launch",
+      "frame": 116,
+      "durationFrames": 22,
+      "type": "arcane_bolt_whoosh",
+      "panStart": -0.58,
+      "panEnd": 0.55,
+      "gain": 0.85
+    },
+    {
+      "id": "bolt-2-launch",
+      "frame": 126,
+      "durationFrames": 22,
+      "type": "arcane_bolt_whoosh",
+      "panStart": -0.52,
+      "panEnd": 0.58,
+      "gain": 0.85
+    },
+    {
+      "id": "parry-1-clang-sparks",
+      "frame": 152,
+      "durationFrames": 20,
+      "type": "sword_parry_clang",
+      "pan": 0.25,
+      "gain": 0.96
+    },
+    {
+      "id": "parry-2-clang-sparks",
+      "frame": 160,
+      "durationFrames": 18,
+      "type": "sword_parry_clang",
+      "pan": 0.15,
+      "gain": 0.94
+    },
+    {
+      "id": "cleave-shatter-dup1",
+      "frame": 178,
+      "durationFrames": 34,
+      "type": "cleave_shatter_burst",
+      "pan": -0.22,
+      "gain": 1.0
+    },
+    {
+      "id": "twin-rune-shimmer",
+      "frame": 212,
+      "durationFrames": 32,
+      "type": "arcane_rune_shimmer",
+      "pan": 0.0,
+      "gain": 0.84
+    },
+    {
+      "id": "doppler-zigzag-runner",
+      "frame": 216,
+      "durationFrames": 32,
+      "type": "doppler_lr_whoosh",
+      "panStart": -0.82,
+      "panEnd": 0.84,
+      "gain": 0.84
+    },
+    {
+      "id": "volley-bolt-1",
+      "frame": 228,
+      "durationFrames": 16,
+      "type": "arcane_bolt_whoosh",
+      "panStart": 0.42,
+      "panEnd": -0.25,
+      "gain": 0.82
+    },
+    {
+      "id": "volley-parry-1",
+      "frame": 238,
+      "durationFrames": 18,
+      "type": "sword_parry_clang",
+      "pan": 0.18,
+      "gain": 0.95
+    },
+    {
+      "id": "volley-bolt-2",
+      "frame": 238,
+      "durationFrames": 18,
+      "type": "arcane_bolt_whoosh",
+      "panStart": -0.45,
+      "panEnd": 0.65,
+      "gain": 0.84
+    },
+    {
+      "id": "volley-bolt-3",
+      "frame": 248,
+      "durationFrames": 16,
+      "type": "arcane_bolt_whoosh",
+      "panStart": 0.38,
+      "panEnd": -0.35,
+      "gain": 0.84
+    },
+    {
+      "id": "volley-parry-3",
+      "frame": 258,
+      "durationFrames": 18,
+      "type": "sword_parry_clang",
+      "pan": -0.18,
+      "gain": 0.96
+    },
+    {
+      "id": "climax-shockwave-clash",
+      "frame": 296,
+      "durationFrames": 44,
+      "type": "climax_shockwave_impact",
+      "pan": 0.0,
+      "gain": 1.0
+    }
+  ]
+}
