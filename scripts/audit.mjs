@@ -2,17 +2,23 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchStudioSession, ROOT_DIR, SCOPE_HEIGHT, SCOPE_WIDTH } from './browser.mjs';
 
+// One frame per beat of the clone-fight cut (beat 5 gets contact + shatter)
 const AUDIT_FRAMES = [
-  { frame: 0, pct: '0%', note: 'Shot 1 — Standoff Open' },
-  { frame: 48, pct: '20%', note: 'Shot 1 — Subtitle & Chin Tilt' },
-  { frame: 96, pct: '40%', note: 'Shot 1 — Wind & Anticipation Coil' },
-  { frame: 144, pct: '60%', note: 'Shot 2 — L->R Apparition & Wake' },
-  { frame: 192, pct: '80%', note: 'Shot 4 — Smash-Cut Cloak Settle' },
-  { frame: 239, pct: '100%', note: 'Shot 4 — Final Tension Hold' },
+  { frame: 48, pct: 'Beat 1', note: 'Beat 1 — "Long time no see."' },
+  { frame: 130, pct: 'Beat 2', note: 'Beat 2 — Turned around: copy behind him' },
+  { frame: 192, pct: 'Beat 3', note: 'Beat 3 — Turned back: original still there' },
+  { frame: 222, pct: 'Beat 4', note: 'Beat 4 — Copy sprints in from the side' },
+  { frame: 247, pct: 'Beat 5', note: 'Beat 5 — Blade through the copy' },
+  { frame: 254, pct: 'Beat 5', note: 'Beat 5 — Copy shatters' },
 ];
 
-// Bonus Shot 3 check (saved in .audit/ for director verification, not altering the 2x3 contact sheet)
-const EXTRA_AUDIT_FRAMES = [{ frame: 168, pct: '70%', note: 'Shot 3 — Empty Street Jolt' }];
+// Extra footwork / timing checks (saved in .audit/, not on the 2x3 contact sheet)
+const EXTRA_AUDIT_FRAMES = [
+  { frame: 74, pct: 'Beat 2', note: 'Sixth-sense freeze' },
+  { frame: 112, pct: 'Beat 2', note: 'Turn-around pivot step' },
+  { frame: 173, pct: 'Beat 3', note: 'Turn-back step' },
+  { frame: 240, pct: 'Beat 5', note: 'Greatsword raised' },
+];
 
 function formatTimecode(frame, fps = 24) {
   const secs = Math.floor(frame / fps);
@@ -29,6 +35,7 @@ async function main() {
   await fs.mkdir(outDir, { recursive: true });
 
   const session = await launchStudioSession();
+  const totalFrames = await session.page.evaluate(() => window.__PESTO_STUDIO__.totalFrames);
   const captured = [];
   let maxTriangles = 0;
   let maxCalls = 0;
@@ -179,8 +186,8 @@ async function main() {
         </head>
         <body>
           <header>
-            <h1>Pesto Cinema Studio — Dawn Street Ambush (Director Audit Contact Sheet)</h1>
-            <div class="sub">2.39:1 Scope (1920×803) · 24 fps · 240 frames (10.0s) · Peak ${maxTriangles.toLocaleString()} tris / ${maxCalls} draws</div>
+            <h1>Pesto Cinema Studio — Dawn Street Ambush — Clone Fight (Director Audit Contact Sheet)</h1>
+            <div class="sub">2.39:1 Scope (1920×803) · 24 fps · ${totalFrames} frames (${(totalFrames / 24).toFixed(1)}s) · Peak ${maxTriangles.toLocaleString()} tris / ${maxCalls} draws</div>
           </header>
           <div class="grid">${cardsHtml}</div>
         </body>

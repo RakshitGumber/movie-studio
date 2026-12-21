@@ -2,8 +2,17 @@ import * as THREE from 'three';
 import { CameraRig, type CameraShotSpec } from '../../engine/CameraRig';
 import { WindField } from '../../engine/WindField';
 import type { SceneFrameState, StudioScene } from '../../engine/types';
-import { WarriorRig } from '../../rigging/WarriorRig';
-import { AntagonistRig, type AfterimagePose } from '../../rigging/AntagonistRig';
+import { WarriorRig, WARRIOR_ANKLE_HEIGHT, type WarriorPose } from '../../rigging/WarriorRig';
+import { AntagonistRig, ANTAGONIST_ANKLE_HEIGHT, type AfterimagePose } from '../../rigging/AntagonistRig';
+import {
+  evaluateRunFoot,
+  evaluateStepFoot,
+  stepSwingAmount,
+  type FootPlant,
+  type FootTarget,
+  type RunCycleParams,
+  type StepSequence,
+} from '../../rigging/Footwork';
 import {
   clamp01,
   easeExpoOut,
@@ -13,16 +22,120 @@ import {
   smoothstep,
 } from '../../rigging/SakugaTiming';
 import { buildDawnEnvironment, type DawnEnvironment } from './environment';
+import { CloneShatter } from './shatter';
 
 const FPS = 24;
-const TOTAL_FRAMES = 240; // 10.0s exact cinema sequence
+const TOTAL_FRAMES = 312; // 13.0s clone-fight cut
+
+// === BEAT TIMELINE (frames @ 24fps) ===
+const SHOT2_START = 104; // beat 2: turn around (footwork) -> copy A behind him
+const SHOT3_START = 164; // beat 3: scared turn back (footwork) -> original still down the street
+const SHOT4_START = 204; // beat 4: senses ambush, copy B sprints in from the right side
+const SHOT5_START = 226; // beat 5: copy B closes from frame-left, raise + swing through it -> shatter
+const IMPACT_FRAME = 249;
+
+// === WORLD LAYOUT ===
+const ORIGINAL_POS = new THREE.Vector3(-0.95, 0, -16.5);
+const COPY_A_POS = new THREE.Vector3(-0.5, 0, 5.4);
+// Copy B: diagonal sprint out of the right-hand arcade toward the warrior's right flank
+const RUN_START = new THREE.Vector3(5.0, 0, -9.4);
+const RUN_END = new THREE.Vector3(1.62, 0, -0.42);
+const RUN_FRAME_START = 204;
+const RUN_FRAME_END = IMPACT_FRAME;
+const RUN_HEADING = RUN_END.clone().sub(RUN_START).normalize();
+const RUN_DISTANCE = RUN_END.distanceTo(RUN_START);
+const RUN_YAW = Math.atan2(RUN_HEADING.x, RUN_HEADING.z); // antagonist forward is local +Z
+const RUN_LEAN = 0.24;
+const RUN_CYCLE: RunCycleParams = {
+  stepLength: 1.25,
+  stanceHalf: 0.3,
+  trackHalfWidth: 0.075,
+  swingLift: 0.2,
+  phase: 0.2,
+};
+// Warrior's final facing toward copy B (warrior forward = local -Z)
+const FACE_COPY_YAW = -1.1;
+// Mid-blade velocity direction at contact from FK of the swing keys: (-0.255, -0.829, -0.498), a
+// diagonal from his upper right down across to his left. Vertical part damped so fragments carry
+// across the street along the cut instead of burying themselves in the flagstones.
+const SWING_DIR = new THREE.Vector3(-0.255, -0.829 * 0.35, -0.498).normalize();
+
+/** Copy B distance travelled along its run line (pure function of frame). */
+function copyRunDistance(frame: number): number {
+  const t = clamp01((frame - RUN_FRAME_START) / (RUN_FRAME_END - RUN_FRAME_START));
+  // Flat-out sprint that bleeds speed into the final lunge (~10 m/s -> ~2.4 m/s)
+  return RUN_DISTANCE * (0.3 * t + 0.7 * (1 - Math.pow(1 - t, 2)));
+}
+
+/** World plant for a foot at root-local offset (lx, lz) of a root at (cx, cz) with yaw. */
+function plant(cx: number, cz: number, yaw: number, lx: number, lz: number): FootPlant {
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return { x: cx + lx * c + lz * s, z: cz - lx * s + lz * c, yaw };
+}
+
+// === WARRIOR FOOTWORK (step sequences; every plant is a fixed world point) ===
+const W_STANCE_L = { x: -0.16, z: 0.05 };
+const W_STANCE_R = { x: 0.16, z: -0.07 };
+const TURN_START_YAW = 0.14;
+const TURNED_YAW = Math.PI;
+const RECOIL_Z = -0.16; // world z shift of his weight when he recoils from copy A
+const TURN_BACK_YAW = 0.06;
+
+/** Beat 2: two-step pivot turn to face +Z, then a scared recoil half-step. */
+const TURN_AROUND_STEPS: StepSequence = {
+  initial: {
+    left: plant(0, 0, TURN_START_YAW, W_STANCE_L.x, W_STANCE_L.z),
+    right: plant(0, 0, TURN_START_YAW, W_STANCE_R.x, W_STANCE_R.z),
+  },
+  steps: [
+    // Right foot swings back around the left (pivot on the left ball)
+    { foot: 'right', startFrame: 106, endFrame: 113, to: plant(0, 0, 1.75, 0.17, 0.02), lift: 0.11 },
+    // Left foot follows through to the new facing
+    { foot: 'left', startFrame: 111, endFrame: 118, to: plant(0, 0, TURNED_YAW, -0.17, 0.04), lift: 0.12 },
+    // Right foot squares the stance
+    { foot: 'right', startFrame: 117, endFrame: 123, to: plant(0, 0, TURNED_YAW, 0.17, -0.08), lift: 0.07 },
+    // Scared recoil: right foot slides back half a step (lifts, lands behind)
+    { foot: 'right', startFrame: 134, endFrame: 141, to: plant(0, RECOIL_Z, TURNED_YAW, 0.2, 0.22), lift: 0.06 },
+  ],
+};
+
+/** Beat 3: scared turn back to the front street (-Z) the way he came. */
+const TURN_BACK_STEPS: StepSequence = {
+  initial: {
+    left: TURN_AROUND_STEPS.steps[1].to,
+    right: TURN_AROUND_STEPS.steps[3].to,
+  },
+  steps: [
+    { foot: 'left', startFrame: 167, endFrame: 174, to: plant(0, -0.05, 1.6, -0.17, 0.0), lift: 0.12 },
+    { foot: 'right', startFrame: 171, endFrame: 179, to: plant(0, 0, TURN_BACK_YAW, 0.17, -0.06), lift: 0.12 },
+    { foot: 'left', startFrame: 177, endFrame: 184, to: plant(0, 0, TURN_BACK_YAW, -0.18, 0.08), lift: 0.08 },
+  ],
+};
+
+/** Beats 4-5: braced pivot toward copy B, then the lunge step into the swing. */
+const BRACE_AND_SWING_STEPS: StepSequence = {
+  initial: {
+    left: TURN_BACK_STEPS.steps[2].to,
+    right: TURN_BACK_STEPS.steps[1].to,
+  },
+  steps: [
+    // Right foot drops back into a power stance
+    { foot: 'right', startFrame: 220, endFrame: 227, to: plant(0, 0, -0.75, 0.2, 0.2), lift: 0.08 },
+    // Left foot leads toward the incoming copy
+    { foot: 'left', startFrame: 225, endFrame: 233, to: plant(0, 0, FACE_COPY_YAW, -0.18, -0.2), lift: 0.1 },
+    // Lunge into the cut
+    { foot: 'left', startFrame: 243, endFrame: 248, to: plant(0.18, -0.08, FACE_COPY_YAW, -0.2, -0.42), lift: 0.09 },
+  ],
+};
 
 /**
- * Approved Shot Bible Implementation: "Dawn Street Ambush"
- * - Shot 1 (0-104):   85mm f/2.0 low-angle over-right-shoulder standoff + subtitle + grip + sixth-sense freeze + coil
- * - Shot 2 (104-152): 35mm f/2.8 180-deg whip-turn + super-speed L->R apparition (3 afterimages) + Gaussian wind-shear wake
- * - Shot 3 (152-180): 50mm f/2.0 violent head-jolt snap back + whip-pan + rack-focus to empty bright street
- * - Shot 4 (180-240): 75mm f/1.4 hard smash-cut razor-bokeh two-shot: antagonist 0.55m at warrior's left-rear shoulder
+ * Clone-fight edit of "Dawn Street Ambush"
+ * - Shot 1 (0-104):   85mm tight OTS standoff + "Long time no see." + grip + sixth-sense freeze + coil
+ * - Shot 2 (104-164): 35mm full-figure turn around with planted footwork -> copy A standing behind him
+ * - Shot 3 (164-204): 35mm rear wide, scared turn back with footwork -> original still down the street
+ * - Shot 4 (204-244): 32mm front-left wide, copy B sprints in from the right with a run cycle + afterimages
+ * - Shot 5 (244-312): 30mm reverse wide, greatsword raise + swing, copy B shatters along the swing
  */
 export class DawnAmbushScene implements StudioScene {
   public readonly id = 'dawn-ambush';
@@ -36,12 +149,22 @@ export class DawnAmbushScene implements StudioScene {
 
   private readonly env: DawnEnvironment;
   private readonly warrior: WarriorRig;
+  /** Original antagonist down the street. */
   private readonly antagonist: AntagonistRig;
+  /** Copy A: appears behind the warrior. */
+  private readonly copyA: AntagonistRig;
+  /** Copy B: sprints in from the side and is shattered. */
+  private readonly copyB: AntagonistRig;
+  private readonly shatter: CloneShatter;
   private readonly cameraRig: CameraRig;
 
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
   private readonly tmpVel = new THREE.Vector3();
+  private readonly leftFoot: FootTarget = { position: new THREE.Vector3(), yaw: 0, pitch: 0 };
+  private readonly rightFoot: FootTarget = { position: new THREE.Vector3(), yaw: 0, pitch: 0 };
+  private readonly copyLeftFoot: FootTarget = { position: new THREE.Vector3(), yaw: 0, pitch: 0 };
+  private readonly copyRightFoot: FootTarget = { position: new THREE.Vector3(), yaw: 0, pitch: 0 };
 
   constructor() {
     this.scene = new THREE.Scene();
@@ -54,12 +177,35 @@ export class DawnAmbushScene implements StudioScene {
     this.scene.add(this.warrior.root);
 
     this.antagonist = new AntagonistRig();
-    this.scene.add(this.antagonist.root);
-    for (const ghost of this.antagonist.afterimages) {
-      this.scene.add(ghost.group);
+    this.copyA = new AntagonistRig();
+    this.copyB = new AntagonistRig();
+    this.copyA.root.name = 'AntagonistCopyA';
+    this.copyB.root.name = 'AntagonistCopyB';
+    for (const rig of [this.antagonist, this.copyA, this.copyB]) {
+      this.scene.add(rig.root);
+      for (const ghost of rig.afterimages) this.scene.add(ghost.group);
     }
 
+    this.shatter = new CloneShatter({
+      impactFrame: IMPACT_FRAME,
+      origin: this.copyBPosition(IMPACT_FRAME, new THREE.Vector3()),
+      yaw: RUN_YAW,
+      swingDir: SWING_DIR,
+      fadeFrames: 24,
+    });
+    this.scene.add(this.shatter.mesh);
+
     this.cameraRig = new CameraRig(this.buildShotSpecs());
+  }
+
+  private copyBPosition(frame: number, out: THREE.Vector3): THREE.Vector3 {
+    return out.copy(RUN_START).addScaledVector(RUN_HEADING, copyRunDistance(frame));
+  }
+
+  private copyBVelocity(frame: number, out = new THREE.Vector3()): THREE.Vector3 {
+    if (frame < RUN_FRAME_START || frame > RUN_FRAME_END) return out.set(0, 0, 0);
+    const ds = (copyRunDistance(frame + 0.5) - copyRunDistance(frame - 0.5)) * FPS;
+    return out.copy(RUN_HEADING).multiplyScalar(ds);
   }
 
   private buildShotSpecs(): CameraShotSpec[] {
@@ -78,39 +224,53 @@ export class DawnAmbushScene implements StudioScene {
       new THREE.Vector3(-0.22, 1.56, -16.5),
     ]);
 
-    // SHOT 2 (104..152): 35mm (fov 46) f/2.8 180-deg whip-turn behind to rear sunlit corridor (+Z)
+    // SHOT 2 (104..164): 35mm-ish full-figure front three-quarter looking +Z so the turn's footwork reads
+    // and copy A stands framed in the sunlit rear corridor behind him.
     const shot2Pos = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.96, 1.4, -3.15),
-      new THREE.Vector3(-0.82, 1.43, -3.22),
-      new THREE.Vector3(-0.68, 1.45, -2.96),
-      new THREE.Vector3(-0.58, 1.46, -2.76),
+      new THREE.Vector3(-1.25, 1.02, -4.1),
+      new THREE.Vector3(-1.18, 1.03, -4.0),
+      new THREE.Vector3(-1.1, 1.04, -3.88),
     ]);
     const shot2Look = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.95, 1.38, 9.0),
-      new THREE.Vector3(0.35, 1.38, 9.0),
-      new THREE.Vector3(-0.15, 1.38, 9.0),
-      new THREE.Vector3(-0.35, 1.38, 9.0),
+      new THREE.Vector3(0.25, 0.92, 4.0),
+      new THREE.Vector3(0.1, 0.95, 4.0),
+      new THREE.Vector3(0.0, 0.97, 4.0),
     ]);
 
-    // SHOT 3 (152..180): Tight matching cheek-as-right-border OTS jolt back to the EMPTY sunlit front street
+    // SHOT 3 (164..204): rear wide looking -Z down the bright street (original far down the street).
     const shot3Pos = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(0.1, 1.77, 1.18),
-      new THREE.Vector3(0.2, 1.785, 1.04),
-      new THREE.Vector3(0.245, 1.79, 0.96),
+      new THREE.Vector3(1.7, 1.08, 4.3),
+      new THREE.Vector3(1.66, 1.09, 4.15),
+      new THREE.Vector3(1.62, 1.1, 4.0),
+    ]);
+    const shot3Look = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.45, 0.95, -6.0),
+      new THREE.Vector3(-0.42, 0.96, -6.0),
+      new THREE.Vector3(-0.4, 0.97, -6.0),
     ]);
 
-    // SHOT 4 (180..240): 75mm (fov 25) f/1.4 razor-bokeh front two-shot
-    // Slightly angled from front-right so warrior (frame-left) & antagonist (frame-right, 0.55m at his
-    // left-rear shoulder) have a razor-sharp sliver of golden dawn air separating both silhouettes!
+    // SHOT 4 (204..226): low rear three-quarter; he senses the ambush, copy B sprints out of the right arcade.
     const shot4Pos = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.78, 1.48, -3.72),
-      new THREE.Vector3(-0.72, 1.49, -3.52),
-      new THREE.Vector3(-0.66, 1.50, -3.32),
+      new THREE.Vector3(1.3, 0.96, 3.15),
+      new THREE.Vector3(1.27, 0.97, 3.05),
+      new THREE.Vector3(1.24, 0.98, 2.95),
     ]);
     const shot4Look = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(-0.18, 1.50, 0.12),
-      new THREE.Vector3(-0.18, 1.51, 0.12),
-      new THREE.Vector3(-0.17, 1.52, 0.12),
+      new THREE.Vector3(-0.25, 0.92, -6.0),
+      new THREE.Vector3(0.05, 0.93, -6.0),
+      new THREE.Vector3(0.35, 0.94, -6.0),
+    ]);
+
+    // SHOT 5 (226..312): front-left wide; copy B charges in from frame-left, blade cuts toward camera.
+    const shot5Pos = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-1.05, 1.32, -4.75),
+      new THREE.Vector3(-1.0, 1.34, -4.65),
+      new THREE.Vector3(-0.95, 1.36, -4.55),
+    ]);
+    const shot5Look = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(1.0, 1.0, -0.25),
+      new THREE.Vector3(0.92, 1.0, -0.2),
+      new THREE.Vector3(0.85, 1.0, -0.15),
     ]);
 
     return [
@@ -144,109 +304,95 @@ export class DawnAmbushScene implements StudioScene {
       },
       {
         id: 'shot-2',
-        name: 'SHOT 2 — 35mm Whip-Turn & Apparition',
-        startFrame: 104,
-        endFrame: 152,
-        fov: 46,
+        name: 'SHOT 2 — Turn Around: Copy Behind',
+        startFrame: SHOT2_START,
+        endFrame: SHOT3_START,
+        fov: 34,
         positionCurve: shot2Pos,
         lookAtCurve: shot2Look,
-        easing: 'expo.out',
-        handheldAmp: 0.0042,
+        easing: 'power2.inOut',
+        handheldAmp: 0.0036,
         impactSpikes: [
-          { frame: 104, decayFrames: 5, pitchAmp: 0.014, rollAmp: 0.018, yawAmp: 0.016, frequency: 2.4 },
-          { frame: 124, decayFrames: 6, pitchAmp: 0.008, rollAmp: 0.012, frequency: 2.8 },
+          { frame: 104, decayFrames: 5, pitchAmp: 0.012, rollAmp: 0.014, yawAmp: 0.012, frequency: 2.4 },
+          { frame: 124, decayFrames: 6, pitchAmp: 0.008, rollAmp: 0.01, frequency: 2.8 },
         ],
         evaluateFocus: (_easedT, _localT, frame, out) => {
-          const xTrack = this.computeShot2AntagonistX(frame);
-          out.set(THREE.MathUtils.clamp(xTrack, -3.0, 3.0), 1.35, 9.0);
-          return {
-            target: out,
-            bokehScale: 1.7,
-            focusRange: 11.5,
-          };
+          // Warrior sharp through the turn, then rack onto copy A as he sees it
+          const rack = smoothstep(118, 128, frame);
+          out.set(
+            THREE.MathUtils.lerp(0, COPY_A_POS.x, rack),
+            THREE.MathUtils.lerp(1.2, 1.3, rack),
+            THREE.MathUtils.lerp(0, COPY_A_POS.z, rack)
+          );
+          return { target: out, bokehScale: 1.8, focusRange: THREE.MathUtils.lerp(4.0, 7.0, rack) };
         },
       },
       {
         id: 'shot-3',
-        name: 'SHOT 3 — Tight OTS Empty Street Jolt',
-        startFrame: 152,
-        endFrame: 180,
-        fov: 26,
+        name: 'SHOT 3 — Turn Back: Original Still There',
+        startFrame: SHOT3_START,
+        endFrame: SHOT4_START,
+        fov: 34,
         positionCurve: shot3Pos,
+        lookAtCurve: shot3Look,
         easing: 'expo.out',
         handheldAmp: 0.004,
         impactSpikes: [
-          { frame: 155, decayFrames: 5, pitchAmp: 0.017, rollAmp: 0.019, yawAmp: 0.014, frequency: 2.6 },
+          { frame: 168, decayFrames: 5, pitchAmp: 0.014, rollAmp: 0.016, yawAmp: 0.012, frequency: 2.6 },
         ],
-        evaluateLookAt: (_easedT, _localT, frame, out) => {
-          const panProgress = clamp01((frame - 152) / 14);
-          const snap = sakugaSnapWithOvershoot(panProgress, 0.21, 0.08, 0.68, 0.12);
-          const xLook = THREE.MathUtils.lerp(-3.5, -0.32, snap);
-          out.set(xLook, 1.56, -16.5);
-          return out;
-        },
         evaluateFocus: (_easedT, _localT, frame, out) => {
-          const rackT = easeExpoOut(clamp01((frame - 155) / 8));
-          const xFocus = THREE.MathUtils.lerp(0.62, -0.95, rackT);
-          const yFocus = THREE.MathUtils.lerp(1.75, 1.42, rackT);
-          const zFocus = THREE.MathUtils.lerp(-0.04, -16.5, rackT);
-          out.set(xFocus, yFocus, zFocus);
-          return {
-            target: out,
-            bokehScale: 2.7,
-            focusRange: 8.5,
-          };
+          const rack = easeExpoOut(clamp01((frame - 182) / 10));
+          out.set(
+            THREE.MathUtils.lerp(0, ORIGINAL_POS.x, rack),
+            THREE.MathUtils.lerp(1.2, 1.42, rack),
+            THREE.MathUtils.lerp(0, ORIGINAL_POS.z, rack)
+          );
+          return { target: out, bokehScale: 2.2, focusRange: THREE.MathUtils.lerp(4.0, 9.0, rack) };
         },
       },
       {
         id: 'shot-4',
-        name: 'SHOT 4 — 75mm Smash-Cut Two-Shot',
-        startFrame: 180,
-        endFrame: 240,
-        fov: 25,
+        name: 'SHOT 4 — Ambush: Copy Sprints In',
+        startFrame: SHOT4_START,
+        endFrame: SHOT5_START,
+        fov: 34,
         positionCurve: shot4Pos,
         lookAtCurve: shot4Look,
         easing: 'power2.inOut',
-        handheldAmp: 0.0026,
+        handheldAmp: 0.0045,
         impactSpikes: [
-          { frame: 180, decayFrames: 5, pitchAmp: 0.015, rollAmp: 0.013, frequency: 2.5 },
+          { frame: 214, decayFrames: 5, pitchAmp: 0.012, rollAmp: 0.012, yawAmp: 0.01, frequency: 2.6 },
         ],
-        evaluateFocus: (_easedT, _localT, _frame, out) => {
-          out.set(-0.2, 1.54, 0.12);
-          return {
-            target: out,
-            bokehScale: 4.4,
-            focusRange: 2.4,
-          };
+        evaluateFocus: (_easedT, _localT, frame, out) => {
+          // Track copy B, pulled toward the warrior as it closes in
+          this.copyBPosition(frame, out);
+          out.y = 1.1;
+          return { target: out, bokehScale: 1.6, focusRange: 6.5 };
+        },
+      },
+      {
+        id: 'shot-5',
+        name: 'SHOT 5 — Swing & Shatter',
+        startFrame: SHOT5_START,
+        endFrame: TOTAL_FRAMES,
+        fov: 30,
+        positionCurve: shot5Pos,
+        lookAtCurve: shot5Look,
+        easing: 'power2.inOut',
+        handheldAmp: 0.003,
+        impactSpikes: [
+          { frame: 226, decayFrames: 5, pitchAmp: 0.01, rollAmp: 0.01, frequency: 2.6 },
+          { frame: IMPACT_FRAME, decayFrames: 7, pitchAmp: 0.02, rollAmp: 0.018, yawAmp: 0.014, frequency: 2.2 },
+        ],
+        evaluateFocus: (_easedT, _localT, frame, out) => {
+          // Follow copy B in, then hold the cut point
+          if (frame < IMPACT_FRAME) this.copyBPosition(frame, out).lerp(this.tmpVecB.set(0.85, 0, -0.25), 0.4);
+          else out.set(0.85, 0, -0.25);
+          out.y = 1.1;
+          return { target: out, bokehScale: 2.0, focusRange: 5.0 };
         },
       },
     ];
-  }
-
-  /**
-   * Computes Shot 2 antagonist X coordinate along z = +9.0 (rear corridor).
-   * Looking toward +Z: +X is screen-LEFT, -X is screen-RIGHT.
-   * Bursts L->R at super-speed from f114..148 so at f144 he is cleanly at screen right-third (x ~ -2.05)
-   * with all 3 translucent afterimages streaking dead-center across the sunlit street!
-   */
-  private computeShot2AntagonistX(frame: number): number {
-    if (frame < 114) return 5.6;
-    const t = clamp01((frame - 114) / 36);
-    const e = 0.55 * easePower2InOut(t) + 0.45 * easeExpoOut(t);
-    return THREE.MathUtils.lerp(4.4, -3.15, e);
-  }
-
-  private computeAntagonistVelocityAtFrame(frame: number, out = new THREE.Vector3()): THREE.Vector3 {
-    if (frame >= 113 && frame <= 150) {
-      const x0 = this.computeShot2AntagonistX(frame - 0.5);
-      const x1 = this.computeShot2AntagonistX(frame + 0.5);
-      return out.set((x1 - x0) * FPS, 0, 0);
-    }
-    if (frame >= 180 && frame <= 198) {
-      const decel = Math.exp(-(frame - 180) / 5.5);
-      return out.set(decel * 9.5, 0, decel * 6.5);
-    }
-    return out.set(0, 0, 0);
   }
 
   public update(frameIndex: number, timeSec: number): SceneFrameState {
@@ -264,40 +410,45 @@ export class DawnAmbushScene implements StudioScene {
       dustFreezeFactor = 1.0;
       this.windField.setWind(new THREE.Vector3(0.05, 0, -0.99), 0.08);
       this.windField.clearWake();
-    } else if (frameIndex > 76 && frameIndex < 104) {
+    } else if (frameIndex > 76 && frameIndex < SHOT2_START) {
       // Ominous rear wind surge (+Z -> -Z)
       const gustT = smoothstep(76, 92, frameIndex);
       this.windField.setWind(new THREE.Vector3(0.14, 0, -0.99), THREE.MathUtils.lerp(0.3, 1.95, gustT));
       this.windField.clearWake();
-    } else if (frameIndex >= 104 && frameIndex < 152) {
-      this.windField.setWind(new THREE.Vector3(-0.35, 0, -0.93), 1.35);
-      if (frameIndex >= 114 && frameIndex <= 150) {
-        const ax = this.computeShot2AntagonistX(frameIndex);
-        const wakeEnv = smoothstep(114, 119, frameIndex) * (1 - smoothstep(146, 151, frameIndex));
-        wakeSurge = wakeEnv * 1.5;
-        this.windField.setWake(
-          new THREE.Vector3(ax + 1.0, 0.9, 9.0),
-          new THREE.Vector3(-1, 0.15, -0.2),
-          3.8 * wakeEnv,
-          3.8
-        );
-      } else {
-        this.windField.clearWake();
-      }
-    } else if (frameIndex >= 152 && frameIndex < 180) {
-      this.windField.setWind(new THREE.Vector3(-0.48, 0, -0.88), 1.45);
+    } else if (frameIndex < SHOT3_START) {
+      this.windField.setWind(new THREE.Vector3(-0.35, 0, -0.93), 1.2);
       this.windField.clearWake();
+    } else if (frameIndex < SHOT4_START) {
+      this.windField.setWind(new THREE.Vector3(-0.48, 0, -0.88), 1.3);
+      this.windField.clearWake();
+    } else if (frameIndex <= IMPACT_FRAME) {
+      // Copy B's sprint drags a wind-shear wake behind it
+      this.windField.setWind(new THREE.Vector3(-0.3, 0, -0.95), 1.1);
+      const p = this.copyBPosition(frameIndex, this.tmpVecA);
+      const wakeEnv = smoothstep(206, 212, frameIndex) * (1 - smoothstep(244, 250, frameIndex));
+      wakeSurge = wakeEnv * 1.4;
+      this.windField.setWake(
+        this.tmpVecB.copy(p).addScaledVector(RUN_HEADING, -1.0).setY(0.9),
+        new THREE.Vector3(RUN_HEADING.x, 0.15, RUN_HEADING.z),
+        3.6 * wakeEnv,
+        3.6
+      );
     } else {
-      const decel = Math.exp(-(frameIndex - 180) / 8.5);
+      // Shatter blast along the swing, decaying
+      const decel = Math.exp(-(frameIndex - IMPACT_FRAME) / 8.5);
       this.windField.setWind(new THREE.Vector3(-0.25, 0, -0.96), 0.55 + decel * 1.65);
       this.windField.clearWake();
+      wakeSurge = decel * 1.2;
     }
 
     // === 2. WARRIOR PROTAGONIST KINEMATICS ===
     this.updateWarrior(frameIndex);
 
-    // === 3. WHITE-CLOAKED ANTAGONIST & 3 AFTERIMAGES ===
-    this.updateAntagonist(frameIndex);
+    // === 3. ORIGINAL + 2 COPIES (full AntagonistRig instances) & SHATTER ===
+    this.updateOriginal(frameIndex);
+    this.updateCopyA(frameIndex);
+    this.updateCopyB(frameIndex);
+    this.shatter.update(frameIndex, FPS);
 
     // === 4. NOLAN CAMERA RIG & DEPTH OF FIELD ===
     const camResult = this.cameraRig.evaluate(frameIndex, timeSec, this.camera);
@@ -305,11 +456,11 @@ export class DawnAmbushScene implements StudioScene {
     // === 5. ENVIRONMENT ===
     this.env.update(timeSec, this.camera.position, dustFreezeFactor, wakeSurge);
 
-    // === 6. CINEMA SUBTITLE ("It's been a long time." on f42-76) ===
+    // === 6. CINEMA SUBTITLE ("Long time no see." on f40-78) ===
     let subtitle = '';
     let subtitleOpacity = 0;
     if (frameIndex >= 40 && frameIndex <= 78) {
-      subtitle = "It's been a long time.";
+      subtitle = 'Long time no see.';
       const fadeIn = smoothstep(40, 45, frameIndex);
       const fadeOut = 1 - smoothstep(73, 78, frameIndex);
       subtitleOpacity = fadeIn * fadeOut;
@@ -324,6 +475,19 @@ export class DawnAmbushScene implements StudioScene {
       bokehScale: camResult.bokehScale,
       focusRange: camResult.focusRange,
     };
+  }
+
+  /** Fills the warrior's two foot targets from a step sequence and returns swing weights. */
+  private warriorFeet(seq: StepSequence, frame: number): { swingL: number; swingR: number } {
+    evaluateStepFoot(seq, 'left', frame, WARRIOR_ANKLE_HEIGHT, this.leftFoot);
+    evaluateStepFoot(seq, 'right', frame, WARRIOR_ANKLE_HEIGHT, this.rightFoot);
+    return { swingL: stepSwingAmount(seq, 'left', frame), swingR: stepSwingAmount(seq, 'right', frame) };
+  }
+
+  /** Pelvis weight shift: sits over the planted foot while the other one swings. */
+  private weightShift(swingL: number, swingR: number, out: THREE.Vector3): THREE.Vector3 {
+    // Root-local: shift toward the stance foot (+X = right) and dip slightly at mid-swing
+    return out.set((swingL - swingR) * 0.05, -Math.max(swingL, swingR) * 0.025, 0);
   }
 
   private updateWarrior(frame: number): void {
@@ -370,40 +534,40 @@ export class DawnAmbushScene implements StudioScene {
       return;
     }
 
-    if (frame < 152) {
-      // SHOT 2: 180-deg whip-turn behind (expo.out + 3f overshoot settle) with +7f greatsword follow-through!
-      const turnT = clamp01((frame - 104) / 14);
-      const turnCurve = sakugaSnapWithOvershoot(turnT, 0.06, 0.04, 0.72, 0.07);
-      const swordLagT = clamp01((frame - 104 - 7) / 16);
-      const swordLag = sakugaSnapWithOvershoot(swordLagT, 0.0, 0.0, 0.76, 0.11);
-
-      const trackT = smoothstep(116, 144, frame);
-      const headTrackYaw = THREE.MathUtils.lerp(0.28, -0.34, trackT);
-
-      const yaw = THREE.MathUtils.lerp(0.14, Math.PI, turnCurve);
-      const dragDelta = (turnCurve - swordLag) * 1.1;
+    if (frame < SHOT3_START) {
+      // BEAT 2: real footwork turn around (planted pivot steps), reveal copy A, scared recoil.
+      const turnT = clamp01((frame - 105) / 18);
+      const turnCurve = sakugaSnapWithOvershoot(turnT, 0.08, 0.04, 0.74, 0.06);
+      const swordLag = sakugaSnapWithOvershoot(clamp01((frame - 111) / 18), 0.0, 0.0, 0.76, 0.1);
+      const dragDelta = (turnCurve - swordLag) * 1.0;
+      const recoil = easePower2InOut(clamp01((frame - 133) / 9));
+      const tremble = Math.sin(frame * 2.3) * 0.006 * smoothstep(128, 136, frame);
+      const { swingL, swingR } = this.warriorFeet(TURN_AROUND_STEPS, frame);
 
       this.warrior.applyPose(
         {
-          rootPos: new THREE.Vector3(0, 0, 0),
-          rootYaw: yaw,
-          torsoTwist: -dragDelta * 0.34 + (trackT - 0.5) * 0.16,
-          torsoPitch: 0.12 + breath,
-          headYaw: headTrackYaw,
-          headPitch: 0.02,
-          // Combat low-ready diagonal guard with massive greatsword gleaming out to his right side
-          rightShoulderPitch: 0.32 + dragDelta * 0.28,
+          rootPos: new THREE.Vector3(0, 0, RECOIL_Z * recoil),
+          rootYaw: THREE.MathUtils.lerp(TURN_START_YAW, TURNED_YAW, turnCurve),
+          torsoTwist: -dragDelta * 0.3,
+          torsoPitch: 0.1 + breath - recoil * 0.1 + tremble,
+          headYaw: -dragDelta * 0.2 + tremble,
+          headPitch: 0.02 - recoil * 0.04,
+          rightShoulderPitch: 0.32 + dragDelta * 0.28 + recoil * 0.12,
           rightShoulderRoll: 0.34 + dragDelta * 0.18,
           rightShoulderYaw: -0.12 - dragDelta * 0.35,
-          rightElbowPitch: 0.85 - dragDelta * 0.25,
+          rightElbowPitch: 0.85 - dragDelta * 0.25 + recoil * 0.2,
           rightWristPitch: -0.95 + dragDelta * 0.3,
           rightWristRoll: -0.45 + dragDelta * 0.25,
           rightGripTightness: 1.0,
-          leftShoulderPitch: 0.22,
+          leftShoulderPitch: 0.22 + recoil * 0.2,
           leftShoulderRoll: -0.24,
-          leftElbowPitch: 0.52,
-          stanceCrouch: 0.32 * (1 - 0.3 * easeExpoOut(turnT)),
-          windImpulse: 1.5,
+          leftElbowPitch: 0.52 + recoil * 0.3,
+          stanceCrouch: 0.3 + recoil * 0.12,
+          windImpulse: 1.4,
+          leftFoot: this.leftFoot,
+          rightFoot: this.rightFoot,
+          pelvisOffset: this.weightShift(swingL, swingR, this.tmpVecA).add(new THREE.Vector3(0, 0, recoil * 0.03)),
+          pelvisRoll: (swingR - swingL) * 0.04,
         },
         frame,
         FPS,
@@ -412,34 +576,40 @@ export class DawnAmbushScene implements StudioScene {
       return;
     }
 
-    if (frame < 180) {
-      // SHOT 3: Violent head-jolt snap back to -Z matching Shot 1's tight cheek-as-right-border OTS!
-      const snapT = clamp01((frame - 152) / 13);
-      const snapCurve = sakugaSnapWithOvershoot(snapT, 0.22, 0.07, 0.68, 0.11);
-      const swordLagT = clamp01((frame - 155 - 5) / 14);
-      const swordLag = easeExpoOut(swordLagT);
-      const dragDelta = (snapCurve - swordLag) * 0.85;
+    if (frame < SHOT4_START) {
+      // BEAT 3: scared turn back with footwork; freezes staring at the original down the street.
+      const turnT = clamp01((frame - 166) / 18);
+      const turnCurve = sakugaSnapWithOvershoot(turnT, 0.1, 0.05, 0.72, 0.07);
+      const swordLag = easeExpoOut(clamp01((frame - 171) / 16));
+      const dragDelta = (turnCurve - swordLag) * 0.85;
+      const dread = smoothstep(184, 200, frame);
+      const tremble = Math.sin(frame * 2.7) * 0.007 * dread;
+      const { swingL, swingR } = this.warriorFeet(TURN_BACK_STEPS, frame);
 
       this.warrior.applyPose(
         {
-          rootPos: new THREE.Vector3(0.72, 0, 0),
-          rootYaw: THREE.MathUtils.lerp(Math.PI * 0.55, -0.68, snapCurve),
-          torsoTwist: 0.14 + dragDelta * 0.2,
-          torsoPitch: 0.03 + breath,
-          headYaw: THREE.MathUtils.lerp(-0.45, 0.66, snapCurve),
-          headPitch: -0.01,
-          rightShoulderPitch: 0.56,
-          rightShoulderRoll: 0.08,
-          rightShoulderYaw: -0.22 + dragDelta * 0.25,
-          rightElbowPitch: 1.38,
-          rightWristPitch: -1.26,
-          rightWristRoll: 0.22,
+          rootPos: new THREE.Vector3(0, 0, RECOIL_Z * (1 - easePower2InOut(clamp01((frame - 168) / 16)))),
+          rootYaw: THREE.MathUtils.lerp(TURNED_YAW, TURN_BACK_YAW, turnCurve),
+          torsoTwist: dragDelta * 0.22,
+          torsoPitch: 0.04 + breath - dread * 0.04 + tremble,
+          headYaw: dragDelta * 0.18 + tremble,
+          headPitch: -0.02 + dread * 0.03,
+          rightShoulderPitch: 0.44 - dragDelta * 0.12,
+          rightShoulderRoll: 0.26,
+          rightShoulderYaw: -0.15 + dragDelta * 0.25,
+          rightElbowPitch: 1.0,
+          rightWristPitch: -1.05,
+          rightWristRoll: -0.3,
           rightGripTightness: 1.0,
-          leftShoulderPitch: 0.16,
-          leftShoulderRoll: -0.02,
-          leftElbowPitch: 0.3,
-          stanceCrouch: 0.14,
+          leftShoulderPitch: 0.24,
+          leftShoulderRoll: -0.18,
+          leftElbowPitch: 0.5,
+          stanceCrouch: 0.32 + dread * 0.06,
           windImpulse: 1.1,
+          leftFoot: this.leftFoot,
+          rightFoot: this.rightFoot,
+          pelvisOffset: this.weightShift(swingL, swingR, this.tmpVecA),
+          pelvisRoll: (swingR - swingL) * 0.04,
         },
         frame,
         FPS,
@@ -448,34 +618,37 @@ export class DawnAmbushScene implements StudioScene {
       return;
     }
 
-    // SHOT 4 (180..240): Hard smash-cut two-shot. Heavy black-armored warrior anchored on frame-left (+X),
-    // massive beveled greatsword rising diagonally behind his right shoulder on far left edge,
-    // frozen dread as his head slowly begins turning toward his left-rear shoulder (antagonist 0.55m away!).
-    const dreadTurn = easePower2InOut(clamp01((frame - 196) / 36));
-    const microShudder = Math.exp(-(frame - 180) / 4.5) * 0.04;
+    // BEATS 4-5: senses the ambush (head snap right), braced pivot toward copy B, raise, swing.
+    const sense = easeExpoOut(clamp01((frame - 212) / 5));
+    const pivotT = easePower2InOut(clamp01((frame - 220) / 13));
+    const lungeT = easePower2InOut(clamp01((frame - 243) / 5));
+    const { swingL, swingR } = this.warriorFeet(BRACE_AND_SWING_STEPS, frame);
+    const pose = this.swordPose(frame);
 
     this.warrior.applyPose(
       {
-        rootPos: new THREE.Vector3(0.12, 0, 0.0),
-        rootYaw: 0.14,
-        torsoTwist: -0.06 + dreadTurn * 0.06,
-        torsoPitch: 0.04 + breath + microShudder,
-        headYaw: 0.04 + dreadTurn * 0.24,
-        headPitch: -0.02 + dreadTurn * 0.03,
-        headRoll: -dreadTurn * 0.025,
-        // Greatsword poised diagonally up-and-left behind his right shoulder (clear of antagonist!)
-        rightShoulderPitch: 0.5,
-        rightShoulderRoll: 0.22,
-        rightShoulderYaw: -0.15,
-        rightElbowPitch: 1.4,
-        rightWristPitch: -1.36,
-        rightWristRoll: -0.36,
+        rootPos: new THREE.Vector3(0.12 * lungeT, 0, -0.06 * lungeT),
+        rootYaw: THREE.MathUtils.lerp(TURN_BACK_YAW, FACE_COPY_YAW, pivotT),
+        torsoTwist: pose.torsoTwist,
+        torsoPitch: pose.torsoPitch + breath * (1 - lungeT),
+        headYaw: THREE.MathUtils.lerp(0, -0.7, sense) * (1 - pivotT) + pose.headYaw * pivotT,
+        headPitch: 0.02,
+        rightShoulderPitch: pose.rightShoulderPitch,
+        rightShoulderRoll: pose.rightShoulderRoll,
+        rightShoulderYaw: pose.rightShoulderYaw,
+        rightElbowPitch: pose.rightElbowPitch,
+        rightWristPitch: pose.rightWristPitch,
+        rightWristRoll: pose.rightWristRoll,
         rightGripTightness: 1.0,
-        leftShoulderPitch: 0.12,
-        leftShoulderRoll: -0.16,
-        leftElbowPitch: 0.36,
-        stanceCrouch: 0.14,
-        windImpulse: Math.exp(-(frame - 180) / 7) * 1.4,
+        leftShoulderPitch: pose.leftShoulderPitch,
+        leftShoulderRoll: pose.leftShoulderRoll,
+        leftElbowPitch: pose.leftElbowPitch,
+        stanceCrouch: 0.3 + pivotT * 0.08 + lungeT * 0.1,
+        windImpulse: 1.0 + lungeT * 0.8,
+        leftFoot: this.leftFoot,
+        rightFoot: this.rightFoot,
+        pelvisOffset: this.weightShift(swingL, swingR, this.tmpVecA),
+        pelvisRoll: (swingR - swingL) * 0.04,
       },
       frame,
       FPS,
@@ -483,13 +656,79 @@ export class DawnAmbushScene implements StudioScene {
     );
   }
 
-  private updateAntagonist(frame: number): void {
-    const emptyAfterimages: AfterimagePose[] = [
-      { visible: false, position: this.tmpVecA, yaw: 0, leanSide: 0, smearDir: this.tmpVecB, smearStretch: 0, opacity: 0 },
-      { visible: false, position: this.tmpVecA, yaw: 0, leanSide: 0, smearDir: this.tmpVecB, smearStretch: 0, opacity: 0 },
-      { visible: false, position: this.tmpVecA, yaw: 0, leanSide: 0, smearDir: this.tmpVecB, smearStretch: 0, opacity: 0 },
-    ];
+  /**
+   * Greatsword raise + swing on the existing right-arm chain (no sheath, no draw):
+   * guard (f204-224) -> raise over the right shoulder (f224-243) -> diagonal cut through copy B
+   * (f243-251, contact f249) -> follow-through low-left with overshoot settle (f251-312).
+   */
+  private swordPose(frame: number): Pick<
+    WarriorPose,
+    | 'torsoTwist'
+    | 'torsoPitch'
+    | 'headYaw'
+    | 'rightShoulderPitch'
+    | 'rightShoulderRoll'
+    | 'rightShoulderYaw'
+    | 'rightElbowPitch'
+    | 'rightWristPitch'
+    | 'rightWristRoll'
+    | 'leftShoulderPitch'
+    | 'leftShoulderRoll'
+    | 'leftElbowPitch'
+  > {
+    type K = [number, number, number, number, number, number, number, number, number, number, number, number];
+    // [twist, pitch, head, rShP, rShR, rShY, rEl, rWrP, rWrR, lShP, lShR, lEl]
+    const GUARD: K = [0.0, 0.08, 0.0, 0.44, 0.26, -0.15, 1.0, -1.05, -0.3, 0.24, -0.18, 0.5];
+    // Wound up: blade high over the right shoulder, chest turned to the right
+    const RAISED: K = [-0.3, 0.16, 0.25, 2.3, -0.28, 1.0, 1.23, -1.4, -1.79, 1.3, 0.1, 1.2];
+    // Contact: mid-blade on copy B's chest (solved offline with FK against the rig's joint offsets)
+    const CONTACT: K = [0.64, -0.1, -0.35, 0.92, -0.1, 0.44, 0.13, -0.38, -1.8, 0.75, -0.05, 0.7];
+    // Follow-through: blade carried across to his low left
+    const FOLLOW: K = [0.7, -0.1, -0.45, 0.2, -0.5, 1.0, 1.38, -0.3, -1.8, 0.55, -0.1, 0.6];
 
+    const raise = easePower2InOut(clamp01((frame - 224) / 19));
+    // Explosive strike: tiny hitch at the top then expo snap into contact (f243 -> f249)
+    const strike = sakugaSnapWithOvershoot(clamp01((frame - 243) / 6), 0.18, 0.04, 1.0, 0.0);
+    // Follow-through with overshoot settle (f249 -> f262)
+    const follow = sakugaSnapWithOvershoot(clamp01((frame - IMPACT_FRAME) / 13), 0.0, 0.0, 0.5, 0.08);
+    const out: number[] = [];
+    for (let i = 0; i < GUARD.length; i++) {
+      let v = THREE.MathUtils.lerp(GUARD[i], RAISED[i], raise);
+      v = THREE.MathUtils.lerp(v, CONTACT[i], strike);
+      v = THREE.MathUtils.lerp(v, FOLLOW[i], follow);
+      out.push(v);
+    }
+    return {
+      torsoTwist: out[0],
+      torsoPitch: out[1],
+      headYaw: out[2],
+      rightShoulderPitch: out[3],
+      rightShoulderRoll: out[4],
+      rightShoulderYaw: out[5],
+      rightElbowPitch: out[6],
+      rightWristPitch: out[7],
+      rightWristRoll: out[8],
+      leftShoulderPitch: out[9],
+      leftShoulderRoll: out[10],
+      leftElbowPitch: out[11],
+    };
+  }
+
+  private hiddenAfterimages(): AfterimagePose[] {
+    const hidden = (): AfterimagePose => ({
+      visible: false,
+      position: this.tmpVecA,
+      yaw: 0,
+      leanSide: 0,
+      smearDir: this.tmpVecB,
+      smearStretch: 0,
+      opacity: 0,
+    });
+    return [hidden(), hidden(), hidden()];
+  }
+
+  private updateOriginal(frame: number): void {
+    const emptyAfterimages = this.hiddenAfterimages();
     if (frame < 104) {
       // SHOT 1: Distant slim white-cloaked antagonist down the bright street (left-of-center rule-of-thirds)
       const chinLift = smoothstep(42, 54, frame) * (1 - smoothstep(74, 86, frame));
@@ -515,105 +754,116 @@ export class DawnAmbushScene implements StudioScene {
       return;
     }
 
-    if (frame < 152) {
-      // SHOT 2: Super-speed L->R apparition across rear corridor (z = +9.0)
-      const isActive = frame >= 114 && frame <= 150;
-      const xNow = this.computeShot2AntagonistX(frame);
-      const vel = this.computeAntagonistVelocityAtFrame(frame, this.tmpVel);
-
-      this.antagonist.applyPose(
-        {
-          position: new THREE.Vector3(xNow, 0, 9.0),
-          yaw: -Math.PI * 0.5,
-          chinTilt: 0,
-          leanForward: 0.22,
-          leanSide: 0.14,
-          visible: isActive,
-          breathAmount: 0,
-          clothFlare: isActive ? 0.95 : 0,
-          velocity: vel,
-        },
-        frame,
-        FPS,
-        this.windField,
-        (f) => this.computeAntagonistVelocityAtFrame(f, new THREE.Vector3())
-      );
-
-      // 3 trailing translucent ghost afterimages at opacity 0.55 / 0.25 / 0.08
-      const opacities = [0.55, 0.25, 0.08];
-      const lagFrames = [2.4, 5.2, 8.4];
-      const stretches = [0.36, 0.62, 0.92];
-      const ghostPoses: AfterimagePose[] = [];
-
-      for (let i = 0; i < 3; i++) {
-        const gf = frame - lagFrames[i];
-        const gVisible = isActive && gf >= 113.5;
-        const gx = this.computeShot2AntagonistX(gf);
-        ghostPoses.push({
-          visible: gVisible,
-          position: new THREE.Vector3(gx, 0, 9.0),
-          yaw: -Math.PI * 0.5,
-          leanSide: 0.16,
-          smearDir: new THREE.Vector3(1, 0, 0),
-          smearStretch: stretches[i],
-          opacity: opacities[i],
-        });
-      }
-      this.antagonist.applyAfterimages(ghostPoses);
-      return;
-    }
-
-    if (frame < 180) {
-      // SHOT 3: Street is COMPLETELY EMPTY!
-      this.antagonist.applyPose(
-        {
-          position: new THREE.Vector3(0, -10, -18),
-          yaw: 0,
-          chinTilt: 0,
-          leanForward: 0,
-          leanSide: 0,
-          visible: false,
-          breathAmount: 0,
-          clothFlare: 0,
-          velocity: this.tmpVel.set(0, 0, 0),
-        },
-        frame,
-        FPS,
-        this.windField
-      );
-      this.antagonist.applyAfterimages(emptyAfterimages);
-      return;
-    }
-
-    // SHOT 4 (180..240): Standing RIGHT NEXT TO HIM (0.58m at his left-rear shoulder: x=-0.44, z=+0.22)!
-    // White cloak settles smoothly over 16 frames (f180-196) from supersonic deceleration!
-    const settleFrames = frame - 180;
-    const decelFlare = settleFrames <= 22 ? Math.pow(1 - clamp01(settleFrames / 16), 1.65) : 0;
-    const subtleIdle = Math.sin((frame / FPS) * 1.4) * 0.012;
-
+    // Beats 2-5: still standing down the street, cloak breathing in the wind
+    const idle = Math.sin((frame / FPS) * 1.3) * 0.01;
     this.antagonist.applyPose(
       {
-        position: new THREE.Vector3(-0.44, 0, 0.22), // dist from warrior (0.12, 0, 0) = 0.59m right at left-rear shoulder
-        yaw: Math.PI - 0.18, // facing -Z toward camera, eerie hood opening & pale chin angled slightly toward warrior's ear
-        chinTilt: 0.07 + subtleIdle,
-        leanForward: 0.03 + decelFlare * 0.07,
-        leanSide: -decelFlare * 0.05,
+        position: ORIGINAL_POS,
+        yaw: 0.08,
+        chinTilt: 0.04 + idle,
+        leanForward: 0.02,
+        leanSide: 0,
         visible: true,
         breathAmount: 0,
-        clothFlare: decelFlare * 1.1 + 0.03,
-        velocity: this.computeAntagonistVelocityAtFrame(frame, this.tmpVel),
+        clothFlare: 0.2,
+        velocity: this.tmpVel.set(0, 0, 0),
+      },
+      frame,
+      FPS,
+      this.windField
+    );
+    this.antagonist.applyAfterimages(emptyAfterimages);
+  }
+
+  /** Copy A: silently standing behind the warrior from the turn onward. */
+  private updateCopyA(frame: number): void {
+    const visible = frame >= SHOT2_START;
+    const idle = Math.sin((frame / FPS) * 1.1 + 1.3) * 0.01;
+    this.copyA.applyPose(
+      {
+        position: COPY_A_POS,
+        yaw: Math.PI + 0.04,
+        chinTilt: 0.06 + idle,
+        leanForward: 0.02,
+        leanSide: 0,
+        visible,
+        breathAmount: 0,
+        clothFlare: 0.15,
+        velocity: this.tmpVel.set(0, 0, 0),
+      },
+      frame,
+      FPS,
+      this.windField
+    );
+    this.copyA.applyAfterimages(this.hiddenAfterimages());
+  }
+
+  /** Copy B: real run cycle (planted feet) along a diagonal sprint line, afterimage smears, then shattered. */
+  private updateCopyB(frame: number): void {
+    const visible = frame >= RUN_FRAME_START && frame < IMPACT_FRAME;
+    const s = copyRunDistance(frame);
+    const pos = this.copyBPosition(frame, new THREE.Vector3());
+    const speed = this.copyBVelocity(frame, this.tmpVel).length();
+    const sprint = clamp01(speed / 9);
+
+    // Lean and pelvis height make the stance legs reach the ground under the hip
+    const lean = RUN_LEAN * (0.55 + 0.45 * sprint);
+    const footOrigin = RUN_START.clone().addScaledVector(RUN_HEADING, Math.sin(lean) * 0.8);
+    const l = evaluateRunFoot('left', s, footOrigin, RUN_HEADING, RUN_YAW, ANTAGONIST_ANKLE_HEIGHT, RUN_CYCLE, this.copyLeftFoot);
+    const r = evaluateRunFoot('right', s, footOrigin, RUN_HEADING, RUN_YAW, ANTAGONIST_ANKLE_HEIGHT, RUN_CYCLE, this.copyRightFoot);
+    // Body is lowest at mid-stance and highest in flight
+    const bob = -0.1 + 0.04 * Math.max(l.swing, r.swing) * Math.min(l.swing, r.swing) * 4 - 0.02 * (1 - Math.min(l.swing, r.swing));
+
+    this.copyB.applyPose(
+      {
+        position: pos,
+        yaw: RUN_YAW,
+        chinTilt: -0.05,
+        leanForward: lean,
+        leanSide: 0,
+        visible,
+        breathAmount: 0,
+        clothFlare: 0.9,
+        clothFlareAtFrame: (f) => (f >= RUN_FRAME_START ? 0.95 : 0.0),
+        velocity: this.copyBVelocity(frame, new THREE.Vector3()),
+        leftFoot: this.copyLeftFoot,
+        rightFoot: this.copyRightFoot,
+        bodyOffsetY: bob,
       },
       frame,
       FPS,
       this.windField,
-      (f) => this.computeAntagonistVelocityAtFrame(f, new THREE.Vector3())
+      (f) => this.copyBVelocity(f, new THREE.Vector3())
     );
-    this.antagonist.applyAfterimages(emptyAfterimages);
+
+    // 3 trailing afterimage smears while it is at sprint speed
+    const opacities = [0.5, 0.24, 0.08];
+    const lagFrames = [1.6, 3.4, 5.6];
+    const stretches = [0.36, 0.62, 0.92];
+    const ghosts: AfterimagePose[] = [];
+    const smearDir = RUN_HEADING.clone().negate();
+    for (let i = 0; i < 3; i++) {
+      const gf = frame - lagFrames[i];
+      const gVisible = visible && gf >= RUN_FRAME_START && frame <= IMPACT_FRAME - 4;
+      ghosts.push({
+        visible: gVisible,
+        position: this.copyBPosition(gf, new THREE.Vector3()),
+        yaw: RUN_YAW,
+        leanSide: 0.06,
+        smearDir,
+        smearStretch: stretches[i] * sprint,
+        opacity: opacities[i] * (0.4 + 0.6 * sprint),
+      });
+    }
+    this.copyB.applyAfterimages(ghosts);
   }
 
   public dispose(): void {
     this.env.dispose();
     this.warrior.dispose();
     this.antagonist.dispose();
+    this.copyA.dispose();
+    this.copyB.dispose();
+    this.shatter.dispose();
   }
 }

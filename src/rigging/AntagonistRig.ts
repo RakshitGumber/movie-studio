@@ -4,6 +4,7 @@ import { createAfterimageMaterial } from '../shaders/AfterimageMaterial';
 import { DAWN_PALETTE, DAWN_RIM_DIR, DAWN_SUN_DIR } from '../scenes/dawn-ambush/palette';
 import { evaluateDeterministicSpring } from './SakugaTiming';
 import type { WindField } from '../engine/WindField';
+import { solveLegIK, type FootTarget } from './Footwork';
 
 export interface AntagonistPose {
   position: THREE.Vector3;
@@ -15,7 +16,22 @@ export interface AntagonistPose {
   breathAmount: number;
   clothFlare: number;
   velocity: THREE.Vector3;
+  /** Optional per-frame cloth flare target (replayed by the deterministic cloak spring). */
+  clothFlareAtFrame?: (f: number) => number;
+  // Optional leg IK. When omitted the legs keep today's straight standing pose.
+  /** World-space ankle target of the left foot (planted foot = identical target every frame). */
+  leftFoot?: FootTarget;
+  /** World-space ankle target of the right foot. */
+  rightFoot?: FootTarget;
+  /** Vertical body offset (run-cycle bob / crouch), metres. */
+  bodyOffsetY?: number;
 }
+
+/** Leg chain lengths (hip->knee, knee->ankle), hip height and ankle height above the sole. */
+export const ANTAGONIST_THIGH = 0.4;
+export const ANTAGONIST_SHIN = 0.38;
+export const ANTAGONIST_HIP_HEIGHT = 0.84;
+export const ANTAGONIST_ANKLE_HEIGHT = 0.06;
 
 export interface AfterimagePose {
   visible: boolean;
@@ -39,6 +55,12 @@ export class AntagonistRig {
   public readonly root = new THREE.Group();
   public readonly bodyGroup = new THREE.Group();
   public readonly headGroup = new THREE.Group();
+  public readonly leftHip = new THREE.Group();
+  public readonly leftKnee = new THREE.Group();
+  public readonly leftAnkle = new THREE.Group();
+  public readonly rightHip = new THREE.Group();
+  public readonly rightKnee = new THREE.Group();
+  public readonly rightAnkle = new THREE.Group();
 
   // Seamless spring-deformed white cloak + shoulder mantle
   private cloakMesh!: THREE.Mesh;
@@ -166,11 +188,23 @@ export class AntagonistRig {
       return m;
     };
 
-    // === SLENDER GROUNDED INNER SILHOUETTE (boots planted at y = 0) ===
-    addMesh(this.bodyGroup, track(new THREE.CylinderGeometry(0.05, 0.044, 0.84, 10)), innerTunicMat, [-0.07, 0.42, 0]);
-    addMesh(this.bodyGroup, track(new THREE.CylinderGeometry(0.05, 0.044, 0.84, 10)), innerTunicMat, [0.07, 0.42, 0]);
-    addMesh(this.bodyGroup, track(new THREE.BoxGeometry(0.076, 0.055, 0.18)), innerTunicMat, [-0.07, 0.028, 0.03]);
-    addMesh(this.bodyGroup, track(new THREE.BoxGeometry(0.076, 0.055, 0.18)), innerTunicMat, [0.07, 0.028, 0.03]);
+    // === SLENDER GROUNDED INNER SILHOUETTE: hip -> knee -> ankle leg chains (boots planted at y = 0) ===
+    const thighGeom = track(new THREE.CylinderGeometry(0.05, 0.047, ANTAGONIST_THIGH, 10));
+    const shinGeom = track(new THREE.CylinderGeometry(0.047, 0.044, ANTAGONIST_SHIN, 10));
+    const bootGeom = track(new THREE.BoxGeometry(0.076, 0.055, 0.18));
+    const buildLeg = (side: -1 | 1, hip: THREE.Group, knee: THREE.Group, ankle: THREE.Group) => {
+      hip.position.set(side * 0.07, ANTAGONIST_HIP_HEIGHT, 0);
+      this.bodyGroup.add(hip);
+      addMesh(hip, thighGeom, innerTunicMat, [0, -ANTAGONIST_THIGH * 0.5, 0]);
+      knee.position.set(0, -ANTAGONIST_THIGH, 0);
+      hip.add(knee);
+      addMesh(knee, shinGeom, innerTunicMat, [0, -ANTAGONIST_SHIN * 0.5, 0]);
+      ankle.position.set(0, -ANTAGONIST_SHIN, 0);
+      knee.add(ankle);
+      addMesh(ankle, bootGeom, innerTunicMat, [0, -0.032, 0.03]);
+    };
+    buildLeg(-1, this.leftHip, this.leftKnee, this.leftAnkle);
+    buildLeg(1, this.rightHip, this.rightKnee, this.rightAnkle);
     addMesh(this.bodyGroup, track(new THREE.CylinderGeometry(0.135, 0.12, 0.68, 14)), innerTunicMat, [0, 1.15, 0], [0, 0, 0], [1.04, 1, 0.78]);
 
     // === CONTINUOUS SEAMLESS PLEATED WHITE CLOAK (y = 0.04..1.52, ZERO stair-step seams!) ===
@@ -374,9 +408,33 @@ export class AntagonistRig {
     this.root.position.copy(pose.position);
     this.root.rotation.y = pose.yaw;
 
+    this.bodyGroup.position.set(0, pose.bodyOffsetY ?? 0, 0);
     this.bodyGroup.rotation.x = pose.leanForward;
     this.bodyGroup.rotation.z = pose.leanSide;
     this.headGroup.rotation.x = -pose.chinTilt;
+
+    // === LEGS: default straight standing pose, or planted-foot IK when foot targets are given ===
+    const legJoints = [
+      { foot: pose.leftFoot, hip: this.leftHip, knee: this.leftKnee, ankle: this.leftAnkle },
+      { foot: pose.rightFoot, hip: this.rightHip, knee: this.rightKnee, ankle: this.rightAnkle },
+    ];
+    // Per-leg body-local foot offset (z = forward stride, y = lift) drives the cloak hem below
+    const legStride = [0, 0];
+    const legLift = [0, 0];
+    if (pose.visible && (pose.leftFoot || pose.rightFoot)) this.root.updateMatrixWorld(true);
+    const footLocal = new THREE.Vector3();
+    for (let i = 0; i < legJoints.length; i++) {
+      const leg = legJoints[i];
+      leg.hip.rotation.set(0, 0, 0);
+      leg.knee.rotation.set(0, 0, 0);
+      leg.ankle.rotation.set(0, 0, 0);
+      if (!leg.foot || !pose.visible) continue;
+      solveLegIK(leg, leg.foot, ANTAGONIST_THIGH, ANTAGONIST_SHIN, 1);
+      footLocal.copy(leg.foot.position);
+      this.bodyGroup.worldToLocal(footLocal);
+      legStride[i] = footLocal.z;
+      legLift[i] = Math.max(0, footLocal.y - ANTAGONIST_ANKLE_HEIGHT);
+    }
 
     // Breath wisp rising from beneath hood (Shot 1 f42-76)
     const bAmt = Math.max(0, Math.min(1, pose.breathAmount));
@@ -425,10 +483,7 @@ export class AntagonistRig {
       frame,
       fps,
       (f) => {
-        if (f >= 180) {
-          const sf = f - 180;
-          return sf <= 22 ? Math.pow(1 - Math.max(0, Math.min(1, sf / 16)), 1.6) * 0.45 : 0.02;
-        }
+        if (pose.clothFlareAtFrame) return pose.clothFlareAtFrame(f) * 0.35;
         return pose.clothFlare * 0.35;
       },
       24,
@@ -452,12 +507,20 @@ export class AntagonistRig {
       const waveA = Math.sin(tSec * 4.2 - u * 4.5 + rx * 6.0) * 0.028 * (1 + flareAmt * 2.5) * bendW;
       const waveB = Math.cos(tSec * 3.4 - u * 3.8 + rz * 6.0) * 0.024 * (1 + flareAmt * 2.5) * bendW;
 
+      // Leg reaction: the leg on this side of the cloak drags the hem forward / up with its stride
+      const sideW = THREE.MathUtils.clamp(rx / 0.25, -1, 1);
+      const wL = Math.max(0, -sideW);
+      const wR = Math.max(0, sideW);
+      const legW = THREE.MathUtils.smoothstep(u, 0.4, 1.0);
+      const legDz = (legStride[0] * wL + legStride[1] * wR + (legStride[0] + legStride[1]) * 0.25) * 0.55 * legW;
+      const legDy = (legLift[0] * wL + legLift[1] * wR) * 0.6 * legW;
+
       const radScale = 1.0 + flareAmt * 0.48 * bendW;
       const dx = spX.pos * bendW * 0.85 + waveA;
-      const dz = spZ.pos * bendW * 0.85 + waveB;
+      const dz = spZ.pos * bendW * 0.85 + waveB + legDz;
       const liftY = Math.min(0.14, (Math.hypot(dx, dz) * 0.22 + flareAmt * 0.08) * bendW);
 
-      cAttr.setXYZ(i, rx * radScale + dx, ry + liftY, rz * radScale + dz);
+      cAttr.setXYZ(i, rx * radScale + dx, ry + liftY + legDy, rz * radScale + dz);
     }
     cAttr.needsUpdate = true;
     this.cloakMesh.geometry.computeVertexNormals();

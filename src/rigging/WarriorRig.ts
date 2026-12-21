@@ -3,6 +3,7 @@ import { createPainterlyMaterial } from '../shaders/PainterlyMaterial';
 import { DAWN_PALETTE, DAWN_RIM_DIR, DAWN_SUN_DIR } from '../scenes/dawn-ambush/palette';
 import { evaluateDeterministicSpring } from './SakugaTiming';
 import type { WindField } from '../engine/WindField';
+import { solveLegIK, type FootTarget } from './Footwork';
 
 export interface WarriorPose {
   rootPos?: THREE.Vector3;
@@ -27,7 +28,21 @@ export interface WarriorPose {
   // Stance bend
   stanceCrouch: number;
   windImpulse?: number;
+  // Optional leg IK. When omitted the legs keep the classic planted standing pose.
+  /** World-space ankle target of the left foot (planted foot = identical target every frame). */
+  leftFoot?: FootTarget;
+  /** World-space ankle target of the right foot. */
+  rightFoot?: FootTarget;
+  /** Root-local pelvis offset (weight shift / step bob), added on top of the crouch height. */
+  pelvisOffset?: THREE.Vector3;
+  /** Pelvis roll (radians) for weight transfer between feet. */
+  pelvisRoll?: number;
 }
+
+/** Leg chain lengths (hip->knee, knee->ankle) and ankle height above the sole. */
+export const WARRIOR_THIGH = 0.45;
+export const WARRIOR_SHIN = 0.41;
+export const WARRIOR_ANKLE_HEIGHT = 0.08;
 
 /**
  * Heavy black-armored dark-fantasy warrior protagonist:
@@ -59,6 +74,8 @@ export class WarriorRig {
   public readonly leftKnee = new THREE.Group();
   public readonly rightHip = new THREE.Group();
   public readonly rightKnee = new THREE.Group();
+  public readonly leftAnkle = new THREE.Group();
+  public readonly rightAnkle = new THREE.Group();
 
   // Continuous spring-deformed dark warrior mantle/cape + collar scarf tails
   private capeMesh!: THREE.Mesh;
@@ -284,26 +301,28 @@ export class WarriorRig {
     );
 
     // === LEGS (Firmly grounded at y = 0) ===
-    const buildLeg = (side: -1 | 1, hipGroup: THREE.Group, kneeGroup: THREE.Group) => {
+    const buildLeg = (side: -1 | 1, hipGroup: THREE.Group, kneeGroup: THREE.Group, ankleGroup: THREE.Group) => {
       hipGroup.position.set(side * 0.125, -0.04, 0);
       this.pelvis.add(hipGroup);
 
       addMesh(hipGroup, track(new THREE.CylinderGeometry(0.098, 0.08, 0.44, 14)), armorMat, [0, -0.22, 0]);
       addMesh(hipGroup, track(new THREE.BoxGeometry(0.085, 0.34, 0.045)), armorTrimMat, [0, -0.22, -0.075]);
 
-      kneeGroup.position.set(0, -0.45, 0);
+      kneeGroup.position.set(0, -WARRIOR_THIGH, 0);
       hipGroup.add(kneeGroup);
       addMesh(kneeGroup, track(new THREE.SphereGeometry(0.082, 12, 10)), armorTrimMat, [0, 0, -0.025], [0, 0, 0], [1, 1.15, 0.9]);
       addMesh(kneeGroup, track(new THREE.CylinderGeometry(0.078, 0.064, 0.43, 14)), armorMat, [0, -0.22, 0.005]);
       addMesh(kneeGroup, track(new THREE.BoxGeometry(0.058, 0.38, 0.038)), armorTrimMat, [0, -0.22, -0.058]);
 
-      // Sabaton grounded cleanly at y = 0
-      addMesh(kneeGroup, track(new THREE.BoxGeometry(0.115, 0.085, 0.24)), armorMat, [0, -0.448, -0.045]);
-      addMesh(kneeGroup, track(new THREE.ConeGeometry(0.06, 0.1, 6)), armorTrimMat, [0, -0.448, -0.195], [-Math.PI / 2, 0, 0]);
+      // Ankle joint -> sabaton grounded cleanly at y = 0
+      ankleGroup.position.set(0, -WARRIOR_SHIN, 0);
+      kneeGroup.add(ankleGroup);
+      addMesh(ankleGroup, track(new THREE.BoxGeometry(0.115, 0.085, 0.24)), armorMat, [0, -0.038, -0.045]);
+      addMesh(ankleGroup, track(new THREE.ConeGeometry(0.06, 0.1, 6)), armorTrimMat, [0, -0.038, -0.195], [-Math.PI / 2, 0, 0]);
     };
 
-    buildLeg(-1, this.leftHip, this.leftKnee);
-    buildLeg(1, this.rightHip, this.rightKnee);
+    buildLeg(-1, this.leftHip, this.leftKnee, this.leftAnkle);
+    buildLeg(1, this.rightHip, this.rightKnee, this.rightAnkle);
 
     // === SCULPTED ANATOMICAL V-TAPERED CUIRASS (Lathe profile, smooth bevels) ===
     this.torso.position.set(0, 0.09, 0);
@@ -678,13 +697,38 @@ export class WarriorRig {
 
     // Grounded combat stance (feet stay firmly planted at y = 0)
     const crouch = Math.max(0, pose.stanceCrouch);
-    this.pelvis.position.y = 0.98 - crouch * 0.1;
-    this.leftHip.rotation.x = crouch * 0.32;
-    this.leftKnee.rotation.x = -crouch * 0.6;
-    this.rightHip.rotation.x = crouch * 0.26 + 0.04;
-    this.rightKnee.rotation.x = -crouch * 0.52 - 0.04;
-    this.leftHip.rotation.z = -0.06;
-    this.rightHip.rotation.z = 0.06;
+    this.pelvis.position.set(0, 0.98 - crouch * 0.1, 0);
+    if (pose.pelvisOffset) this.pelvis.position.add(pose.pelvisOffset);
+    this.pelvis.rotation.set(0, 0, pose.pelvisRoll ?? 0);
+    this.leftHip.rotation.set(crouch * 0.32, 0, -0.06);
+    this.leftKnee.rotation.set(-crouch * 0.6, 0, 0);
+    this.rightHip.rotation.set(crouch * 0.26 + 0.04, 0, 0.06);
+    this.rightKnee.rotation.set(-crouch * 0.52 - 0.04, 0, 0);
+    this.leftAnkle.rotation.set(0, 0, 0);
+    this.rightAnkle.rotation.set(0, 0, 0);
+
+    // Optional planted-foot leg IK (hip -> knee -> ankle). Feet hold their world targets exactly.
+    let legSwingX = 0;
+    let legSwingZ = 0;
+    if (pose.leftFoot || pose.rightFoot) {
+      this.root.updateMatrixWorld(true);
+      const legs = [
+        { foot: pose.leftFoot, joints: { hip: this.leftHip, knee: this.leftKnee, ankle: this.leftAnkle } },
+        { foot: pose.rightFoot, joints: { hip: this.rightHip, knee: this.rightKnee, ankle: this.rightAnkle } },
+      ];
+      const local = new THREE.Vector3();
+      for (let i = 0; i < legs.length; i++) {
+        const { foot, joints } = legs[i];
+        if (!foot) continue;
+        solveLegIK(joints, foot, WARRIOR_THIGH, WARRIOR_SHIN, -1);
+        // Root-local foot offset feeds the cape: a striding leg kicks the hem
+        local.copy(foot.position);
+        this.root.worldToLocal(local);
+        const sign = i === 0 ? -1 : 1;
+        legSwingZ += -local.z * 0.5;
+        legSwingX += (local.x - sign * 0.125) * 0.5 + (foot.position.y - WARRIOR_ANKLE_HEIGHT) * sign * 0.4;
+      }
+    }
 
     // Torso & head
     this.torso.rotation.y = pose.torsoTwist;
@@ -744,11 +788,16 @@ export class WarriorRig {
       const flutter = Math.sin(tSec * 6.8 - u * 4.2 + rx * 5.0) * 0.055 * (0.6 + Math.abs(impulse) * 0.7) * w;
       const ripple = Math.cos(tSec * 4.5 - u * 3.1 - rx * 4.0) * 0.03 * w;
 
+      // Leg reaction: stride pushes the lower hem back/sideways (pelvis-height cape over thighs)
+      const legW = THREE.MathUtils.clamp((u - 0.35) / 0.65, 0, 1);
+      const legPushZ = Math.abs(legSwingZ) * 0.35 * legW;
+      const legPushX = legSwingX * 0.3 * legW * (1 + rx * 2.0);
+
       posAttr.setXYZ(
         i,
-        rx + springX.pos * w + ripple,
+        rx + springX.pos * w + ripple + legPushX,
         ry + Math.abs(springZ.pos) * 0.08 * w,
-        rz + Math.max(0, springZ.pos) * 0.45 * w + flutter
+        rz + Math.max(0, springZ.pos) * 0.45 * w + flutter + legPushZ
       );
     }
     posAttr.needsUpdate = true;
