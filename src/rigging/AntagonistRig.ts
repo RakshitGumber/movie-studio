@@ -436,6 +436,24 @@ export class AntagonistRig {
       legLift[i] = Math.max(0, footLocal.y - ANTAGONIST_ANKLE_HEIGHT);
     }
 
+    // IK leg chains (hip -> knee -> ankle -> toe) in cloak-mesh space, used below to keep the
+    // cloak outside the legs: the hem tents open around a striding leg instead of being pierced.
+    const legChains: THREE.Vector3[][] = [];
+    if (pose.visible && (pose.leftFoot || pose.rightFoot)) {
+      this.root.updateMatrixWorld(true);
+      for (const leg of legJoints) {
+        if (!leg.foot) continue;
+        const chain = [
+          leg.hip.getWorldPosition(new THREE.Vector3()),
+          leg.knee.getWorldPosition(new THREE.Vector3()),
+          leg.ankle.getWorldPosition(new THREE.Vector3()),
+          leg.ankle.localToWorld(new THREE.Vector3(0, -0.032, 0.12)), // boot toe
+        ];
+        for (const pt of chain) this.cloakMesh.worldToLocal(pt);
+        legChains.push(chain);
+      }
+    }
+
     // Breath wisp rising from beneath hood (Shot 1 f42-76)
     const bAmt = Math.max(0, Math.min(1, pose.breathAmount));
     this.breathMat.opacity = bAmt * 0.45;
@@ -520,7 +538,16 @@ export class AntagonistRig {
       const dz = spZ.pos * bendW * 0.85 + waveB + legDz;
       const liftY = Math.min(0.14, (Math.hypot(dx, dz) * 0.22 + flareAmt * 0.08) * bendW);
 
-      cAttr.setXYZ(i, rx * radScale + dx, ry + liftY + legDy, rz * radScale + dz);
+      let px = rx * radScale + dx;
+      const py = ry + liftY + legDy;
+      let pz = rz * radScale + dz;
+      if (legChains.length) {
+        const r = Math.hypot(px, pz);
+        const scale = r > 1e-5 ? containLegs(px / r, pz / r, py, r, legChains) / r : 1;
+        px *= scale;
+        pz *= scale;
+      }
+      cAttr.setXYZ(i, px, py, pz);
     }
     cAttr.needsUpdate = true;
     this.cloakMesh.geometry.computeVertexNormals();
@@ -564,4 +591,48 @@ export class AntagonistRig {
     for (const g of this.geometries) g.dispose();
     for (const m of this.materials) m.dispose();
   }
+}
+
+/** Clearance the cloak keeps from an IK-driven leg axis (0.05 m tube radius + slack for the boot and ring spacing). */
+const LEG_CLEARANCE = 0.13;
+/** Half the vertical spacing between cloak rings (1.48 m / 18 rows), plus slack. */
+const RING_BAND = 0.06;
+
+/**
+ * Returns the radius a cloak vertex (unit direction dx/dz at height y, current radius r) needs so
+ * that no leg segment crossing height y pokes through it. Pure function of the leg chain.
+ */
+function containLegs(dx: number, dz: number, y: number, r: number, chains: THREE.Vector3[][]): number {
+  let needed = r;
+  for (const chain of chains) {
+    for (let k = 0; k < chain.length - 1; k++) {
+      const a = chain[k];
+      const b = chain[k + 1];
+      // Each cloak ring stands for a band of +-RING_BAND around its height: test the part of the
+      // segment inside that band (both ends + middle) so steep or near-horizontal legs are caught.
+      const lo = Math.min(a.y, b.y);
+      const hi = Math.max(a.y, b.y);
+      if (y > hi + RING_BAND) continue;
+      const dy = b.y - a.y;
+      let t0 = 0;
+      let t1 = 1;
+      // Cloth hanging below a raised leg drapes over it (whole segment), it never tucks behind it
+      if (y >= lo - RING_BAND && Math.abs(dy) > 1e-4) {
+        t0 = THREE.MathUtils.clamp((y - RING_BAND - a.y) / dy, 0, 1);
+        t1 = THREE.MathUtils.clamp((y + RING_BAND - a.y) / dy, 0, 1);
+      }
+      for (const t of [t0, (t0 + t1) * 0.5, t1]) {
+        const qx = a.x + (b.x - a.x) * t;
+        const qz = a.z + (b.z - a.z) * t;
+        // Leg point projected on the vertex direction; push only vertices facing the leg
+        const proj = qx * dx + qz * dz;
+        if (proj <= 0) continue;
+        const lateral = Math.hypot(qx - proj * dx, qz - proj * dz);
+        const w = 1 - THREE.MathUtils.smoothstep(lateral, 0.2, 0.45);
+        const target = proj + LEG_CLEARANCE;
+        if (target > r) needed = Math.max(needed, r + (target - r) * w);
+      }
+    }
+  }
+  return needed;
 }
