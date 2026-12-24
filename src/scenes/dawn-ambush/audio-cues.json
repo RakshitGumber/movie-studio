@@ -2,45 +2,86 @@
   "sceneId": "dawn-ambush",
   "title": "Dawn Street Ambush",
   "fps": 24,
-  "totalFrames": 240,
-  "durationSec": 10.0,
+  "totalFrames": 312,
+  "durationSec": 13.0,
   "sampleRate": 48000,
   "channels": 2,
   "beds": {
     "subDrone": {
       "fundamentalHz": 42,
       "harmonicHz": 84,
-      "swellPeakFrame": 180,
-      "duckAtFrame": 180,
+      "swellPeakFrame": 249,
+      "duckAtFrame": 249,
       "duckDb": -18,
-      "bloomBackFrame": 192
+      "bloomBackFrame": 262
     },
     "dawnWind": {
       "bandpassLowHz": 320,
       "bandpassHighHz": 920,
       "keyframes": [
-        { "frame": 0, "strength": 0.42 },
-        { "frame": 71, "strength": 0.45 },
-        { "frame": 72, "strength": 0.04 },
-        { "frame": 76, "strength": 0.04 },
-        { "frame": 82, "strength": 1.35 },
-        { "frame": 104, "strength": 1.15 },
-        { "frame": 124, "strength": 1.85 },
-        { "frame": 152, "strength": 1.25 },
-        { "frame": 180, "strength": 1.45 },
-        { "frame": 200, "strength": 0.45 },
-        { "frame": 239, "strength": 0.35 }
+        {
+          "frame": 0,
+          "strength": 0.42
+        },
+        {
+          "frame": 71,
+          "strength": 0.45
+        },
+        {
+          "frame": 72,
+          "strength": 0.04
+        },
+        {
+          "frame": 76,
+          "strength": 0.04
+        },
+        {
+          "frame": 82,
+          "strength": 1.35
+        },
+        {
+          "frame": 104,
+          "strength": 1.15
+        },
+        {
+          "frame": 124,
+          "strength": 1.2
+        },
+        {
+          "frame": 164,
+          "strength": 1.25
+        },
+        {
+          "frame": 204,
+          "strength": 1.1
+        },
+        {
+          "frame": 226,
+          "strength": 1.85
+        },
+        {
+          "frame": 249,
+          "strength": 1.6
+        },
+        {
+          "frame": 270,
+          "strength": 0.5
+        },
+        {
+          "frame": 311,
+          "strength": 0.35
+        }
       ]
     }
   },
   "cues": [
     {
-      "id": "dialogue-long-time",
+      "id": "dialogue-long-time-no-see",
       "frame": 40,
       "timeSec": 1.65,
       "durationFrames": 38,
       "type": "spoken_tts_vocal",
-      "text": "It's been a long time.",
+      "text": "Long time no see.",
       "pan": -0.06,
       "gain": 0.92
     },
@@ -61,45 +102,118 @@
       "gain": 0.78
     },
     {
-      "id": "armor-turn-scrape",
-      "frame": 104,
-      "durationFrames": 18,
+      "id": "turn-around-step-1",
+      "frame": 106,
+      "durationFrames": 14,
       "type": "armor_cobble_turn",
-      "pan": -0.25,
-      "gain": 0.82
+      "pan": -0.2,
+      "gain": 0.8
     },
     {
-      "id": "doppler-speed-whoosh",
-      "frame": 110,
-      "durationFrames": 36,
-      "type": "doppler_lr_whoosh",
-      "panStart": -0.92,
-      "panEnd": 0.92,
-      "gain": 0.92
+      "id": "turn-around-step-2",
+      "frame": 115,
+      "durationFrames": 12,
+      "type": "armor_cobble_turn",
+      "pan": -0.1,
+      "gain": 0.62
     },
     {
-      "id": "neck-jolt-heartbeat",
-      "frame": 155,
+      "id": "copy-reveal-heartbeat",
+      "frame": 124,
       "durationFrames": 20,
       "type": "jolt_heartbeat",
       "pan": 0.0,
-      "gain": 0.85
+      "gain": 0.8
     },
     {
-      "id": "smash-cut-brass-impact",
-      "frame": 180,
+      "id": "recoil-step",
+      "frame": 136,
+      "durationFrames": 10,
+      "type": "armor_cobble_turn",
+      "pan": 0.1,
+      "gain": 0.45
+    },
+    {
+      "id": "turn-back-step-1",
+      "frame": 168,
+      "durationFrames": 14,
+      "type": "armor_cobble_turn",
+      "pan": 0.15,
+      "gain": 0.8
+    },
+    {
+      "id": "turn-back-step-2",
+      "frame": 176,
+      "durationFrames": 12,
+      "type": "armor_cobble_turn",
+      "pan": 0.05,
+      "gain": 0.62
+    },
+    {
+      "id": "original-still-there-heartbeat",
+      "frame": 184,
+      "durationFrames": 20,
+      "type": "jolt_heartbeat",
+      "pan": 0.0,
+      "gain": 0.72
+    },
+    {
+      "id": "copy-sprint-whoosh",
+      "frame": 206,
+      "durationFrames": 42,
+      "type": "doppler_lr_whoosh",
+      "panStart": 0.92,
+      "panEnd": -0.1,
+      "gain": 0.9
+    },
+    {
+      "id": "ambush-sense-suction",
+      "frame": 212,
+      "durationFrames": 12,
+      "type": "suction_sweep",
+      "pan": 0.3,
+      "gain": 0.6
+    },
+    {
+      "id": "brace-pivot-step",
+      "frame": 221,
+      "durationFrames": 12,
+      "type": "armor_cobble_turn",
+      "pan": 0.0,
+      "gain": 0.7
+    },
+    {
+      "id": "greatsword-raise-clink",
+      "frame": 228,
+      "durationFrames": 10,
+      "type": "armor_grip_clink",
+      "pan": 0.2,
+      "gain": 0.5
+    },
+    {
+      "id": "greatsword-swing-whoosh",
+      "frame": 242,
+      "durationFrames": 12,
+      "type": "doppler_lr_whoosh",
+      "panStart": 0.4,
+      "panEnd": -0.6,
+      "gain": 0.95
+    },
+    {
+      "id": "clone-shatter-impact",
+      "frame": 249,
       "durationFrames": 34,
       "type": "smash_brass_sub",
       "pan": 0.0,
       "gain": 0.98
     },
     {
-      "id": "left-ear-cloak-settle",
-      "frame": 184,
+      "id": "shatter-fragments-scatter",
+      "frame": 250,
       "durationFrames": 24,
       "type": "cloak_silk_settle",
-      "pan": -0.78,
-      "gain": 0.65
+      "pan": -0.35,
+      "gain": 0.7
     }
   ]
 }
